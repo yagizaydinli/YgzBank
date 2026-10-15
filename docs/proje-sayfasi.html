@@ -1,0 +1,272 @@
+<title>YgzBank Proje Rehberi</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600;700&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: tek sütun okuma kolonu; en üstte güncel mimari diyagramı, altında rota çizgisi ve son adım dersi */
+:root{
+  --bg:#f5f7f6; --surface:#ffffff; --fg:#14211f; --muted:#5b6b68; --line:#d9e1df;
+  --accent:#0d6b63; --accent-soft:#e1efec;
+  --ok:#1f7a3f; --ok-bg:#e3f2e7; --part:#9a5b00; --part-bg:#fbefd9; --plan:#4a5b78; --plan-bg:#e8ecf4;
+  --code-bg:#eef2f1;
+  --f-display:"Familjen Grotesk","Segoe UI",system-ui,sans-serif;
+  --f-body:"Source Sans 3","Segoe UI",system-ui,sans-serif;
+  --f-mono:"JetBrains Mono",Consolas,"Courier New",monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1716; --surface:#16211f; --fg:#e4ecea; --muted:#9aaba7; --line:#2a3836;
+  --accent:#4fc2b5; --accent-soft:#183331;
+  --ok:#6fd08f; --ok-bg:#16301f; --part:#f0b55a; --part-bg:#352813; --plan:#a9b9d8; --plan-bg:#1f2635;
+  --code-bg:#1b2826; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1716; --surface:#16211f; --fg:#e4ecea; --muted:#9aaba7; --line:#2a3836;
+  --accent:#4fc2b5; --accent-soft:#183331;
+  --ok:#6fd08f; --ok-bg:#16301f; --part:#f0b55a; --part-bg:#352813; --plan:#a9b9d8; --plan-bg:#1f2635;
+  --code-bg:#1b2826; color-scheme:dark}
+
+body{background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:16.5px;line-height:1.6}
+.wrap{max-width:900px;margin:0 auto;padding-inline:20px;padding-block:40px 80px}
+h1,h2,h3{font-family:var(--f-display);text-wrap:balance;line-height:1.2;margin:0}
+h1{font-size:clamp(2.1rem,5vw,3rem);font-weight:700;letter-spacing:-.01em}
+h2{font-size:1.6rem;font-weight:700}
+h3{font-size:1.1rem;font-weight:600}
+p{margin:0;max-width:68ch}
+code,.mono{font-family:var(--f-mono);font-size:.86em}
+code{background:var(--code-bg);padding:.1em .35em;border-radius:4px}
+.eyebrow{font-family:var(--f-mono);font-size:.75rem;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+.muted{color:var(--muted)}
+
+header.hero{display:grid;gap:14px;padding-bottom:24px}
+.hero .lede{font-size:1.12rem}
+.meta{display:flex;flex-wrap:wrap;gap:8px 18px;font-family:var(--f-mono);font-size:.8rem;color:var(--muted)}
+
+.here{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;background:var(--accent-soft);border-radius:10px;padding:12px 16px}
+.here b{font-family:var(--f-display)}
+
+section{display:grid;gap:18px;padding-top:44px}
+.sec-head{display:grid;gap:6px}
+
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:.78rem;font-weight:600;padding:2px 9px;border-radius:99px;white-space:nowrap}
+.chip::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.chip.ok{color:var(--ok);background:var(--ok-bg)}
+.chip.part{color:var(--part);background:var(--part-bg)}
+.chip.plan{color:var(--plan);background:var(--plan-bg)}
+
+.diagram{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;overflow-x:auto}
+.diagram pre.mermaid{margin:0;background:transparent}
+.legend{display:flex;flex-wrap:wrap;gap:8px}
+
+.table-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:.94rem}
+th,td{text-align:left;vertical-align:top;padding:10px 14px;border-bottom:1px solid var(--line)}
+tr:last-child td{border-bottom:0}
+th{font-family:var(--f-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;background:var(--code-bg)}
+td:first-child{white-space:nowrap}
+
+pre.code{background:var(--code-bg);border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow-x:auto;margin:0;font-family:var(--f-mono);font-size:.82rem;line-height:1.55}
+
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.two>*{min-width:0;display:grid;gap:10px;align-content:start}
+@media (max-width:720px){.two{grid-template-columns:1fr}}
+.rules{margin:0;padding-left:1.2em;display:grid;gap:6px}
+
+.terms{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.term{background:var(--surface);padding:14px 16px;display:grid;gap:4px;align-content:start}
+.term b{font-family:var(--f-display);font-size:1.02rem}
+.term p{font-size:.92rem;color:var(--muted)}
+
+.road{list-style:none;margin:0;padding:0;border-left:2px solid var(--line);margin-left:14px;display:grid}
+.road li{position:relative;padding:0 0 20px 26px;display:grid;gap:4px}
+.road li:last-child{padding-bottom:0}
+.road li::before{content:attr(data-n);position:absolute;left:-15px;top:-2px;width:28px;height:28px;border-radius:50%;background:var(--surface);border:2px solid var(--line);display:grid;place-items:center;font-family:var(--f-mono);font-size:.75rem;font-weight:600;color:var(--muted)}
+.road li.active::before{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.road .row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.road p{font-size:.94rem;color:var(--muted)}
+
+.log td:first-child{font-family:var(--f-mono);font-size:.82rem;font-variant-numeric:tabular-nums}
+footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);font-size:.85rem;color:var(--muted)}
+</style>
+
+<div class="wrap">
+  <header class="hero">
+    <div class="eyebrow">Öğrenme projesi · .NET 10 · yeniden başlangıç</div>
+    <h1>YgzBank</h1>
+    <p class="lede">Bir bankanın hesap açılış sürecini microservice'lerle kurarak RabbitMQ, Kafka, Redis, kimlik doğrulama ve yetkilendirme, BFF ve rate limiting öğrenmek için yazılan proje. Sonunda React ile şube ekranı, React Native ile müşteri uygulaması gelecek. Her teknoloji ancak gerçek bir ihtiyaç doğduğunda ekleniyor.</p>
+    <div class="meta"><span>Durum tarihi: 15.10.2026</span><span>Kaynak: README.md, docs/OGRENME_REHBERI.md</span></div>
+    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 0 · Adım 0.1 tamamlandı.</b> Yalnız PostgreSQL çalışıyor.</span></div>
+  </header>
+
+  <!-- MİMARİ -->
+  <section id="mimari" style="padding-top:8px">
+    <div class="sec-head">
+      <div class="eyebrow">Her adımda güncellenir</div>
+      <h2>Güncel mimari</h2>
+    </div>
+    <div class="legend"><span class="chip ok">Çalışıyor</span><span class="chip plan">Planlandı, henüz kod yok</span></div>
+    <div class="diagram">
+<pre class="mermaid">
+flowchart LR
+  subgraph Istemciler[İstemciler]
+    RN[React Native<br/>Müşteri uygulaması]
+    WEB[React Web<br/>Şube personeli]
+  end
+  subgraph Kenar[Kenar katmanı]
+    MBFF[Mobile BFF<br/>rate limiting]
+    BBFF[Branch BFF<br/>cookie oturumu]
+  end
+  subgraph Servisler[Microservice'ler]
+    OB[Onboarding]
+    CMP[Compliance<br/>KYC / AML]
+    ACC[Account]
+    CRM[Customer / CRM]
+    NTF[Notification]
+  end
+  subgraph Altyapi[Altyapı - docker compose]
+    PG[(PostgreSQL)]
+    RMQ[[RabbitMQ<br/>komut kuyrukları]]
+    K[[Kafka<br/>olay akışı]]
+    R[(Redis)]
+    KC[Keycloak]
+  end
+  RN --> MBFF
+  WEB --> BBFF
+  MBFF --> OB
+  BBFF --> OB
+  BBFF --> CRM
+  MBFF --> KC
+  BBFF --> KC
+  MBFF --> R
+  BBFF --> R
+  OB -->|KYC komutu| RMQ --> CMP
+  OB -->|olaylar| K
+  K --> ACC
+  K --> CRM
+  K --> NTF
+  OB --> PG
+  ACC --> PG
+  CRM --> PG
+  classDef calisiyor fill:#d7f0dd,stroke:#1f7a3f,color:#14211f;
+  classDef planli fill:#f2f4f5,stroke:#9aa5a8,stroke-dasharray:4 3,color:#5b6b68;
+  class PG calisiyor;
+  class RN,WEB,MBFF,BBFF,OB,CMP,ACC,CRM,NTF,RMQ,K,R,KC planli;
+</pre>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Parça</th><th>Gerçek ihtiyaç</th><th>Ne zaman</th></tr></thead>
+        <tbody>
+          <tr><td><b>Microservice'ler</b></td><td>Başvuru, uyum, hesap, müşteri ve bildirimin her biri kendi verisine ve ölçeklenmesine sahip</td><td>Aşama 0</td></tr>
+          <tr><td><b>RabbitMQ</b></td><td>KYC/AML kontrolü ve bildirim gönderimi gibi <b>işler</b>: tek işçi alır, gecikmeli retry, dead-letter</td><td>Aşama 1</td></tr>
+          <tr><td><b>Kafka</b></td><td>"Hesap açıldı" gibi <b>olaylar</b>: birden çok servis bağımsız okur, gerekirse baştan tekrar okur</td><td>Aşama 1</td></tr>
+          <tr><td><b>Redis</b></td><td>Idempotency, rate limit sayaçları, Müşteri 360 önbelleği, TTL'li OTP, BFF oturumu</td><td>Aşama 2</td></tr>
+          <tr><td><b>Keycloak</b></td><td>OIDC + PKCE ile giriş, roller ve "yalnız kendi hesabın" kuralı</td><td>Aşama 3</td></tr>
+          <tr><td><b>BFF'ler</b></td><td>Mobil internete açık, şube kurum içi: iki ayrı güvenlik sınırı</td><td>Aşama 4</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SON ADIM -->
+  <section id="son-adim">
+    <div class="sec-head">
+      <div class="eyebrow">15.10.2026 · Adım 0.1 · commit b8a7952</div>
+      <h2>Son adım: iskelet ve ilk Docker ortamı</h2>
+      <p class="muted">Henüz servis kodu yok, bilerek. Önce ortamı tek komutla kaldırmayı ve gizli değerleri koddan ayırmayı öğrendik.</p>
+    </div>
+    <div class="two">
+      <div>
+        <h3>Ne kuruldu</h3>
+        <ul class="rules">
+          <li><code>docker-compose.yml</code>: yalnız PostgreSQL 17, her satırı açıklamalı</li>
+          <li>Port yalnız <code>127.0.0.1</code>'e açık; ağdaki başka cihaz bağlanamaz</li>
+          <li>Healthcheck: <code>pg_isready</code> ile "gerçekten hazır mı"</li>
+          <li><code>.env.example</code> şablonu; gerçek parola <code>.env</code>'de, git dışında</li>
+          <li>Parola yoksa ortam hiç başlamaz (<code>:?</code>, fail closed)</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Doğrulandı</h3>
+<pre class="code">STATUS   Up (healthy)
+PORTS    127.0.0.1:5432->5432/tcp
+
+CREATE TABLE deneme; INSERT 42
+docker compose down   # container silindi
+docker compose up -d
+SELECT * FROM deneme  → 42</pre>
+        <p class="muted" style="font-size:.92rem">Container silinip yeniden yaratıldı, veri volume'de kaldı. Araya bir Docker Desktop çökmesi de girdi; veri yine kaybolmadı.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ROTA -->
+  <section id="rota">
+    <div class="sec-head">
+      <div class="eyebrow">Sıralı aşamalar</div>
+      <h2>Öğrenme rotası</h2>
+      <p class="muted">Güvenli kodlama ayrı bir aşama değil, her adımın içinde.</p>
+    </div>
+    <ol class="road">
+      <li class="active" data-n="0"><div class="row"><h3>Temel</h3><span class="chip part">Sürüyor · 0.1 bitti</span></div><p>0.1 iskelet ve Docker · 0.2 Onboarding servisi ve Dockerfile · 0.3 Customer servisi ve servisler arası HTTP'nin sorunları</p></li>
+      <li data-n="1"><div class="row"><h3>Mesajlaşma</h3></div><p>RabbitMQ ile KYC komut kuyruğu, retry, dead-letter. Kafka ile olaylar, birden çok tüketici, replay. Outbox'ı önce elle yazmak.</p></li>
+      <li data-n="2"><div class="row"><h3>Redis</h3></div><p>Idempotency, Müşteri 360 için cache-aside, TTL'li OTP.</p></li>
+      <li data-n="3"><div class="row"><h3>Güvenlik</h3></div><p>Keycloak, JWT, roller, kaynak bazlı yetki, servisler arası kimlik, secret yönetimi, PII.</p></li>
+      <li data-n="4"><div class="row"><h3>BFF ve rate limiting</h3></div><p>Mobile BFF ve Branch BFF, oturum Redis'te, kullanıcı ve IP bazlı limitler.</p></li>
+      <li data-n="5"><div class="row"><h3>Saga ve izleme</h3></div><p>Uçtan uca hesap açılışı, telafi, OpenTelemetry ile servisler arası iz.</p></li>
+      <li data-n="6"><div class="row"><h3>React web</h3></div><p>Şube personel ekranı: başvuru alma, Müşteri 360, onay.</p></li>
+      <li data-n="7"><div class="row"><h3>React Native</h3></div><p>Müşteri uygulaması: başvuru, durum takibi, hesaplarım.</p></li>
+    </ol>
+  </section>
+
+  <!-- KAVRAMLAR -->
+  <section id="kavramlar">
+    <div class="sec-head"><div class="eyebrow">Sözlük · şimdiye kadar</div><h2>Öğrenilen kavramlar</h2></div>
+    <div class="terms">
+      <div class="term"><b>Image / container</b><p>Image değişmez kalıp, container ondan üretilmiş çalışan kopya. Sınıf ve nesne gibi.</p></div>
+      <div class="term"><b>Volume</b><p>Verinin container dışında tutulduğu alan; container silinse de veri kalır.</p></div>
+      <div class="term"><b>Healthcheck</b><p>"Çalışıyor" ile "hazır" arasındaki farkı Docker'a anlatan kontrol komutu.</p></div>
+      <div class="term"><b>Secret ayırma</b><p>Parola koda değil <code>.env</code>'e; git geçmişine giren parola silinse de geçmişte kalır.</p></div>
+    </div>
+  </section>
+
+  <!-- KURALLAR -->
+  <section id="kurallar">
+    <div class="sec-head"><div class="eyebrow">Çalışma sözleşmesi</div><h2>Kurallar</h2></div>
+    <div class="two">
+      <div>
+        <h3>Kod</h3>
+        <ul class="rules">
+          <li>Her satırın Türkçe açıklaması olur: ne yaptığı ve neden.</li>
+          <li>Yeni altyapı ancak gerçekten ihtiyaç duyulduğu adımda eklenir.</li>
+          <li>Kütüphane sihrinden önce kavram elle kurulur.</li>
+          <li>Yalnız açık kaynak araç ve paket; MassTransit kullanılırsa 8.x.</li>
+          <li>Parolalar koda yazılmaz, portlar yalnız <code>127.0.0.1</code>'e açılır.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Her adımda</h3>
+        <ol class="rules">
+          <li>Tek yeni kavram.</li>
+          <li>Diyagram, rota ve bu sayfa güncellenir.</li>
+          <li>Rehbere kavram anlatımı ve "kendi cümlelerinle anlat" soruları eklenir.</li>
+          <li>Adım çalışan bir şeyle ve ayrı bir commit ile biter.</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- GÜNLÜK -->
+  <section id="gunluk">
+    <div class="sec-head"><div class="eyebrow">Kronolojik</div><h2>Öğrenme günlüğü</h2></div>
+    <div class="table-scroll">
+      <table class="log">
+        <thead><tr><th>Tarih</th><th>Değişiklik</th><th>Öğrenilen</th></tr></thead>
+        <tbody>
+          <tr><td>2026-10-15</td><td><b>Sıfırdan başlangıç</b></td><td>Eski sürümde saga, outbox ve tablolar aynı anda gelmişti. Yeni kural: adım başına tek kavram, altyapı ihtiyaç doğunca.</td></tr>
+          <tr><td>2026-10-15</td><td><b>Adım 0.1</b> · <span class="mono">b8a7952</span></td><td>Compose, image/container, volume, healthcheck, secret ayırma, portu yalnız localhost'a açma.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>Bu sayfa YgzBank deposundaki README ve <span class="mono">docs/OGRENME_REHBERI.md</span>'den derlendi. Çelişki olursa depodaki rehber geçerli.</footer>
+</div>
