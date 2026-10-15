@@ -1,0 +1,39 @@
+# Onboarding servisini denemek için örnek istekler.
+# Visual Studio, Rider ve VS Code (REST Client eklentisi) bu dosyadaki her
+# isteğin üstünde "Send Request" bağlantısı gösterir.
+# Önce: docker compose up -d
+
+# Servisin adresi. Aşağıdaki isteklerde {{baseUrl}} yerine bu yazılır.
+@baseUrl = http://127.0.0.1:5101
+
+### Sağlık kontrolü -> 200 {"status":"ok"}
+GET {{baseUrl}}/health
+
+### Geçerli başvuru -> 201 Created + Location başlığı
+# 10000000146 kontrol haneleri doğru olan bir deneme numarasıdır.
+POST {{baseUrl}}/api/v1/applications
+Content-Type: application/json
+
+{
+  "firstName": "Ayşe",
+  "lastName": "Yılmaz",
+  "nationalId": "10000000146",
+  "email": "ayse@ornek.com",
+  "phone": "5321234567",
+  "channel": "MOBILE"
+}
+
+### Başvuruyu getir -> 200 (id'yi yukarıdaki cevaptan kopyala)
+GET {{baseUrl}}/api/v1/applications/BURAYA-ID-YAPISTIR
+
+### Geçersiz başvuru -> 400 + alan bazlı hatalar
+POST {{baseUrl}}/api/v1/applications
+Content-Type: application/json
+
+{
+  "firstName": "A",
+  "nationalId": "12345678901",
+  "email": "x",
+  "phone": "05321234567",
+  "channel": "mobile"
+}

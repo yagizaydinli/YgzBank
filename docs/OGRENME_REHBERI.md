@@ -65,6 +65,114 @@ docker compose exec postgres psql -U ygzbank_admin -d ygzbank -c "DROP TABLE den
 4. Parolayı neden doğrudan `docker-compose.yml`'e yazmadık?
 5. Port eşlemesinin başına `127.0.0.1` yazmasaydık ne değişirdi?
 
-### Sıradaki adım (0.2)
+### Yanıtlarının özeti (15.10.2026)
 
-Onboarding servisi: ilk ASP.NET Core projesi, ilk endpoint, Dockerfile ve servisi compose'a ekleme.
+Beşi de doğruydu. Eklenen notlar:
+- Aynı image'dan birçok container çalışabilir; container değişikliklerini kendi yazılabilir katmanına yazar, image değişmez.
+- Git'e giren parolanın tek çözümü silmek değil, **parolayı değiştirmek (rotate)**.
+- Docker açtığı portlar için güvenlik duvarı kurallarını kendisi ayarlayabilir; bu yüzden portu kaynağında (`127.0.0.1`) kısıtlıyoruz.
+
+---
+
+## Aşama 0 · Adım 0.2: Onboarding servisi ve Dockerfile
+
+### Ne yaptık
+
+Hesap açılış başvurularını alan ilk microservice'i yazdık ve container'da çalıştırdık.
+
+| Dosya | Görevi |
+|---|---|
+| `src/Onboarding/Onboarding.Api/Program.cs` | Giriş noktası: servis kayıtları (DI), ara katmanlar (middleware), endpoint'ler |
+| `Applications/ApplicationEndpoints.cs` | `POST /api/v1/applications`, `GET /api/v1/applications/{id}` |
+| `Applications/ApplicationValidator.cs` | Gelen isteğin doğrulanması (allowlist, uzunluk sınırları) |
+| `Applications/NationalIdValidator.cs` | TCKN kontrol hanesi algoritması ve maskeleme |
+| `Applications/ApplicationContracts.cs` | İstek ve cevap biçimleri (HTTP sözleşmesi) |
+| `Applications/OnboardingApplication.cs` | Başvurunun servis içindeki modeli |
+| `Applications/ApplicationStore.cs` | Depo arayüzü ve bellekte çalışan uygulaması |
+| `Dockerfile` | İki aşamalı image tarifi |
+| `.dockerignore` | Image'a girmeyecek dosyalar (`.env` dahil) |
+| `Onboarding.http` | Editörden tek tıkla deneme istekleri |
+| `global.json` | Hangi .NET SDK sürümüyle derleneceğini sabitler |
+
+Bir dosyayı okurken sıra önerisi: `Program.cs` → `ApplicationEndpoints.cs` → `ApplicationValidator.cs` → `NationalIdValidator.cs` → geri kalanlar.
+
+### Kavramlar
+
+**Bir isteğin yolculuğu.** `POST /api/v1/applications` geldiğinde:
+1. Kestrel (ASP.NET Core'un web sunucusu) isteği alır.
+2. Middleware'lerden sırayla geçer: önce `UseExceptionHandler` (hata olursa yakalayacak ağ), sonra `UseStatusCodePages`.
+3. Routing, adresi ve metodu `CreateApplication` metoduna eşler.
+4. ASP.NET Core JSON gövdeyi `CreateApplicationRequest`'e çevirir; `IApplicationStore`'u DI'dan getirir.
+5. Metodumuz doğrular → kaydeder → loglar → `201 Created` döner.
+
+**Dependency Injection (DI).** `CreateApplication` metodu depoyu kendisi oluşturmuyor (`new InMemoryApplicationStore()` yazmıyor); parametre olarak istiyor, ASP.NET Core veriyor. Neden? 0.3'te depoyu PostgreSQL'e geçireceğiz ve endpoint koduna dokunmadan yalnız `Program.cs`'teki kayıt satırını değiştireceğiz. Arayüz (`IApplicationStore`) bu değiştirilebilirliğin sözleşmesi.
+
+**Singleton.** Depo `AddSingleton` ile kaydedildi: uygulama boyunca tek örnek. `AddScoped` deseydik her istek yeni, boş bir depo görürdü ve az önce kaydedilen başvuru bir sonraki istekte bulunamazdı.
+
+**Girdi doğrulama: allowlist.** Kötü karakterleri tek tek yasaklamaya çalışmak (denylist) her zaman bir şeyi unutur. Bunun yerine kabul edileni tarif ediyoruz: ad yalnız harf/boşluk/kesme/tire ve 2-50 karakter, telefon `5` ile başlayan 10 rakam, kanal yalnız `MOBILE` ya da `BRANCH`. Gerisi reddedilir. Uzunluk sınırları da çok büyük girdilerle sunucuyu yorma girişimlerini keser.
+
+**TCKN kontrol haneleri.** Son iki hane ilk dokuzdan hesaplanır, böylece yanlış yazılmış numaralar sisteme girmez. Bu numaranın gerçek bir kişiye ait olduğunu **kanıtlamaz**. O iş KYC adımında (Aşama 1) yapılacak. Biçim doğrulaması ile kimlik doğrulaması ayrı şeyler.
+
+**Problem Details (RFC 9457).** Her hata aynı JSON biçiminde döner: `type`, `title`, `status`, doğrulama hatasında `errors`, bir de `traceId`. İstemci (React, React Native) hataları tek bir kodla işler. `traceId` ile bir kullanıcının gördüğü hatayı loglarda bulabiliriz.
+
+**Kişisel veriyi koruma.** Üç ayrı önlem:
+- **Log:** yalnız `ApplicationId` ve `Channel` yazılıyor. Loglara birçok kişi erişebilir; TCKN orada olmamalı (KVKK).
+- **Cevap:** e-posta ve telefon hiç dönmüyor, TCKN maskeli (`100******46`). Gönderilmeyen veri sızamaz (veri minimizasyonu).
+- **Ortam:** container `Production` ortamında çalışıyor; beklenmeyen hatada stack trace değil yalnız genel mesaj ve `traceId` döner.
+
+**Multi-stage Dockerfile.** Derleme için gereken SDK büyük (~800 MB) ve çalışırken gereksiz. İlk aşamada derleyip, ikinci aşamaya yalnız derlenmiş çıktıyı kopyalıyoruz. Son image'da kaynak kod ve derleyici yok.
+
+**Katman önbelleği.** Dockerfile önce yalnız `.csproj`'u kopyalayıp `restore` yapıyor, sonra kodun geri kalanını kopyalıyor. Docker her satırı katman olarak saklar ve girdisi değişmeyen katmanı yeniden çalıştırmaz. Sadece bir `.cs` dosyası değiştirdiğinde paket indirme adımı önbellekten gelir; derleme çok hızlanır.
+
+**Root olmayan kullanıcı.** `USER $APP_UID` sayesinde uygulama `app` kullanıcısıyla çalışıyor (`uid=1654`). Uygulamada bir açık bulunsa bile saldırgan container içinde root olmaz.
+
+**Bellek kalıcı değildir.** Container yeniden başlatıldığında başvurular kayboldu. 0.1'deki volume dersiyle aynı mesele: veriyi container ömründen bağımsız bir yerde tutmamız gerekiyor. 0.3'te PostgreSQL'e taşıyacağız.
+
+### Dene
+
+```powershell
+# Image'ı derle ve container'ları başlat
+docker compose up -d --build
+
+# Sağlık kontrolü
+Invoke-RestMethod http://127.0.0.1:5101/health
+
+# Geçerli başvuru. Türkçe karakterlerin bozulmaması için gövdeyi UTF-8 bayt
+# olarak gönderiyoruz (Windows PowerShell 5.1 varsayılan olarak başka bir
+# kodlama kullanır ve "ş" gibi harfleri bozar).
+$json = '{"firstName":"Ayşe","lastName":"Yılmaz","nationalId":"10000000146","email":"ayse@ornek.com","phone":"5321234567","channel":"MOBILE"}'
+$cevap = Invoke-RestMethod -Method Post http://127.0.0.1:5101/api/v1/applications -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json))
+$cevap
+
+# Aynı başvuruyu kimliğiyle getir
+Invoke-RestMethod "http://127.0.0.1:5101/api/v1/applications/$($cevap.id)"
+
+# Logda TCKN var mı? (olmamalı)
+docker compose logs onboarding
+
+# Container içinde hangi kullanıcıyla çalışıyoruz? (app olmalı, root değil)
+docker compose exec onboarding id
+
+# Bellek kalıcı mı? Container'ı yeniden başlat ve aynı başvuruyu tekrar iste
+docker compose restart onboarding
+Invoke-RestMethod "http://127.0.0.1:5101/api/v1/applications/$($cevap.id)"
+```
+
+Son komut `404` hatası verir: başvuru kayboldu.
+
+Editör kullanıyorsan aynı istekler [Onboarding.http](../src/Onboarding/Onboarding.Api/Onboarding.http) dosyasında hazır.
+
+Kendin bozmayı da dene: `channel` alanına `mobile` yaz, TCKN'nin son hanesini değiştir, gövdeye `{bozuk` gönder. Her birinde nasıl bir cevap aldığına bak.
+
+### Kendi cümlelerinle anlat
+
+1. `CreateApplication` depoyu neden kendisi oluşturmuyor da parametre olarak istiyor?
+2. Depoyu `AddSingleton` yerine `AddScoped` ile kaydetseydik ne olurdu?
+3. TCKN kontrol hanesi doğruysa bu kişinin gerçekten var olduğunu gösterir mi? Neden?
+4. Başvuru cevabında e-posta ve telefonu neden döndürmüyoruz?
+5. Dockerfile'da `.csproj`'u kodun geri kalanından **önce** kopyalamanın faydası ne?
+6. Container neden root yerine `app` kullanıcısıyla çalışıyor?
+
+### Sıradaki adım (0.3)
+
+Başvuruları PostgreSQL'de kalıcı hâle getirmek: EF Core, migration, servise özel veritabanı ve kullanıcı, `depends_on: service_healthy`.

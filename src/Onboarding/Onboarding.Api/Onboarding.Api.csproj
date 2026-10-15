@@ -1,0 +1,29 @@
+<!--
+  Onboarding servisinin proje dosyası.
+  "Microsoft.NET.Sdk.Web" SDK'sı, ASP.NET Core ile web uygulaması yazmak için
+  gereken her şeyi (Kestrel web sunucusu, routing, DI, logging) projeye ekler.
+-->
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <!-- Hedef çalışma zamanı: .NET 10 (LTS, uzun süre destekli sürüm). -->
+    <TargetFramework>net10.0</TargetFramework>
+
+    <!-- Nullable: derleyici, null olabilecek bir değeri kontrol etmeden
+         kullandığımızda uyarır. NullReferenceException'ı çalışma anı yerine
+         derleme anında yakalarız. -->
+    <Nullable>enable</Nullable>
+
+    <!-- System, System.Linq, Microsoft.AspNetCore.Builder gibi sık kullanılan
+         namespace'leri her dosyaya otomatik ekler; using kalabalığını azaltır. -->
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- Uyarıları hata say: nullable uyarıları gibi sorunlar görmezden
+         gelinip birikmesin. Derleme ancak temiz kodla geçer. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+
+    <!-- Kök namespace. Dosyalardaki namespace'ler bununla başlar. -->
+    <RootNamespace>YgzBank.Onboarding.Api</RootNamespace>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Onboarding/">
+    <Project Path="src/Onboarding/Onboarding.Api/Onboarding.Api.csproj" />
+  </Folder>
+</Solution>

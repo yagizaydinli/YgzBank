@@ -1,0 +1,99 @@
+namespace YgzBank.Onboarding.Api.Applications;
+
+// -----------------------------------------------------------------------------
+// Başvuru endpoint'leri (Minimal API).
+//
+// Endpoint: bir HTTP metodu + adres ile çalışacak kodun eşleşmesi.
+//   POST /api/v1/applications       -> yeni başvuru oluştur
+//   GET  /api/v1/applications/{id}  -> başvuruyu getir
+//
+// Adresteki "v1": API sürümü. Mobil uygulamalar aylarca güncellenmeyebilir;
+// ileride bozucu bir değişiklik gerekirse "v2" açılır, eski istemciler v1'le
+// çalışmaya devam eder. İstemci yokken eklemek en ucuz zaman.
+// -----------------------------------------------------------------------------
+public static class ApplicationEndpoints
+{
+    // GET endpoint'ine verdiğimiz isim. POST cevabında yeni kaynağın adresini
+    // (Location başlığı) üretirken bu isimle ona referans veriyoruz.
+    private const string GetByIdRouteName = "GetApplicationById";
+
+    // "this IEndpointRouteBuilder": extension metot. Program.cs'te
+    // app.MapApplicationEndpoints() diye çağrılabilmesini sağlar.
+    public static IEndpointRouteBuilder MapApplicationEndpoints(this IEndpointRouteBuilder app)
+    {
+        // Ortak ön eki olan endpoint'leri bir grupta topla.
+        var group = app.MapGroup("/api/v1/applications");
+
+        // POST /api/v1/applications -> CreateApplication metodu çalışır.
+        group.MapPost("/", CreateApplication);
+
+        // {id:guid}: adresteki değer Guid biçiminde değilse bu endpoint hiç
+        // eşleşmez (404). Böylece "abc" gibi bir değer kodumuza ulaşmaz.
+        group.MapGet("/{id:guid}", GetApplication).WithName(GetByIdRouteName);
+
+        return app;
+    }
+
+    // Yeni başvuru oluşturur.
+    // Parametreleri ASP.NET Core doldurur:
+    //   request       -> istek gövdesindeki JSON'dan
+    //   store, logger -> DI kapsayıcısından
+    private static IResult CreateApplication(
+        CreateApplicationRequest request,
+        IApplicationStore store,
+        ILoggerFactory loggerFactory)
+    {
+        // 1) Doğrula. Hata varsa 400 + alan bazlı mesajlar (Problem Details).
+        var errors = ApplicationValidator.Validate(request);
+        if (errors.Count > 0)
+        {
+            return Results.ValidationProblem(errors, title: "İstek doğrulanamadı.");
+        }
+
+        // 2) İç modeli oluştur. Doğrulamadan geçtiği için alanlar null değil;
+        //    "!" derleyiciye bunu söyler. Değerler normalize edilir: boşluklar
+        //    kırpılır, e-posta küçük harfe çevrilir.
+        var application = new OnboardingApplication(
+            Id: Guid.NewGuid(),
+            FirstName: request.FirstName!.Trim(),
+            LastName: request.LastName!.Trim(),
+            NationalId: request.NationalId!.Trim(),
+            Email: request.Email!.Trim().ToLowerInvariant(),
+            Phone: request.Phone!.Trim(),
+            Channel: request.Channel!,
+            Status: "Submitted",
+            CreatedAt: DateTimeOffset.UtcNow);
+
+        // 3) Kaydet.
+        store.Add(application);
+
+        // 4) Logla. Yalnız kimlik ve kanal yazıyoruz; ad, TCKN, e-posta, telefon
+        //    YOK. Loglar genelde birçok kişinin erişebildiği sistemlere gider;
+        //    kişisel veri oraya girmemeli (KVKK).
+        //    {ApplicationId} gibi yer tutucular "structured logging"dir: değer
+        //    metne gömülmez, ayrı alan olarak saklanır ve sonradan aranabilir.
+        var logger = loggerFactory.CreateLogger("Onboarding.Applications");
+        logger.LogInformation(
+            "Başvuru alındı. ApplicationId={ApplicationId} Channel={Channel}",
+            application.Id,
+            application.Channel);
+
+        // 5) 201 Created dön. Location başlığı yeni başvurunun adresini taşır
+        //    (/api/v1/applications/{id}); istemci durumu oradan sorgulayabilir.
+        return Results.CreatedAtRoute(
+            GetByIdRouteName,
+            new { id = application.Id },
+            ApplicationResponse.From(application));
+    }
+
+    // Başvuruyu kimliğiyle getirir.
+    private static IResult GetApplication(Guid id, IApplicationStore store)
+    {
+        var application = store.Find(id);
+
+        // Bulunamazsa 404. Results.Problem gövdeyi Problem Details biçiminde üretir.
+        return application is null
+            ? Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Başvuru bulunamadı.")
+            : Results.Ok(ApplicationResponse.From(application));
+    }
+}

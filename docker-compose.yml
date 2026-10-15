@@ -74,6 +74,36 @@ services:
       # İlk açılıştaki kurulum süresi; bu sürede başarısızlıklar sayılmaz.
       start_period: 10s
 
+  # ---------------------------------------------------------------------------
+  # Onboarding: hesap açılış başvurularını alan servis (Adım 0.2).
+  # Şimdilik veriyi bellekte tutuyor; PostgreSQL'e henüz bağlı DEĞİL. Bu yüzden
+  # "depends_on: postgres" da yok: ihtiyaç olmayan bağımlılık eklemiyoruz.
+  # ---------------------------------------------------------------------------
+  onboarding:
+    # Image hazır indirilmez, bizim Dockerfile'ımızdan derlenir.
+    build:
+      # Build context: Docker'a gönderilecek klasör (deponun kökü).
+      # .dockerignore'daki dosyalar gönderilmez.
+      context: .
+      # Kullanılacak Dockerfile'ın context'e göre yolu.
+      dockerfile: src/Onboarding/Onboarding.Api/Dockerfile
+
+    # Derlenen image'a verilecek ad. "dev" etiketi bunun yerel geliştirme
+    # image'ı olduğunu söyler.
+    image: ygzbank/onboarding:dev
+
+    restart: unless-stopped
+
+    environment:
+      # Ortam adı. "Production" seçiyoruz: ASP.NET Core, Development ortamında
+      # hata sayfasında stack trace gösterir. Container'ı gerçeğe yakın, hata
+      # ayrıntısı sızdırmayan hâliyle çalıştırıyoruz.
+      ASPNETCORE_ENVIRONMENT: Production
+
+    # Bilgisayardaki 5101 portu -> container'ın 8080 portu. Yine yalnız localhost.
+    ports:
+      - "127.0.0.1:${ONBOARDING_HOST_PORT:-5101}:8080"
+
 # Yukarıda adı geçen volume'lerin tanımı. Boş bırakmak "Docker varsayılan
 # ayarlarla yönetsin" demektir.
 volumes:

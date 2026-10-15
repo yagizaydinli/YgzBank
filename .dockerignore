@@ -1,0 +1,20 @@
+# Docker build sırasında image'a GÖNDERİLMEYECEK dosyalar.
+# Build context (deponun kökü) Docker'a gönderilmeden önce bu liste uygulanır.
+
+# Gizli değerler image'a asla girmemeli. Image paylaşılırsa içindeki
+# her dosya okunabilir.
+.env
+.env.*
+
+# Yerel derleme çıktıları: image içinde zaten yeniden derleniyor. Windows'ta
+# derlenmiş dosyalar Linux container'ında sorun da çıkarabilir.
+**/bin/
+**/obj/
+
+# Git geçmişi, editör ve dokümanlar: image'ın işine yaramaz, yalnız büyütür.
+.git/
+.vs/
+.vscode/
+.idea/
+docs/
+*.md
