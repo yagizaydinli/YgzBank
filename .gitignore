@@ -1,0 +1,22 @@
+# Gizli değerler: .env asla depoya girmez. Şablonu (.env.example) girer.
+.env
+.env.*
+!.env.example
+
+# .NET derleme çıktıları (servisler eklendiğinde oluşacak).
+bin/
+obj/
+*.user
+
+# Node bağımlılıkları ve derleme çıktıları (React / React Native aşamalarında).
+node_modules/
+dist/
+build/
+
+# Editör ve işletim sistemi dosyaları.
+.vs/
+.idea/
+.vscode/*
+!.vscode/extensions.json
+Thumbs.db
+.DS_Store

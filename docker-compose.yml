@@ -1,0 +1,80 @@
+# =============================================================================
+# YgzBank - Yerel geliştirme ortamı
+# -----------------------------------------------------------------------------
+# Bu dosya "docker compose" aracına hangi container'ları, hangi ayarlarla
+# çalıştıracağını söyler. Tek komutla (docker compose up -d) tüm ortam kalkar.
+#
+# Kural: Bir altyapı parçası (Kafka, RabbitMQ, Redis...) ancak ona gerçekten
+# ihtiyaç duyduğumuz adımda bu dosyaya eklenir. Şu an yalnız PostgreSQL var.
+#
+# Parolalar bu dosyada YAZMAZ. ${DEGISKEN} sözdizimi, değeri aynı klasördeki
+# .env dosyasından okur. .env git'e girmez; şablonu .env.example'dır.
+# =============================================================================
+
+# Projenin adı. Container, volume ve network isimleri bununla başlar
+# (ör. ygzbank-postgres-1), böylece makinedeki diğer projelerle karışmaz.
+name: ygzbank
+
+# "services" altındaki her madde ayrı bir container'dır.
+services:
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL: servislerimizin ilişkisel veritabanı.
+  # İleride her microservice burada KENDİ veritabanına sahip olacak
+  # (database-per-service). Şimdilik yalnız sunucuyu ayağa kaldırıyoruz.
+  # ---------------------------------------------------------------------------
+  postgres:
+    # Hangi image'dan container üretileceği. "17" ana sürümü sabitler:
+    # 17.x içindeki güvenlik yamalarını alırız ama 18'e kendiliğinden geçmeyiz.
+    # "alpine" küçük bir Linux tabanıdır; daha az paket = daha az saldırı yüzeyi.
+    image: postgres:17-alpine
+
+    # Container çökerse ya da Docker yeniden başlarsa, biz elle durdurmadıkça
+    # tekrar başlatılır.
+    restart: unless-stopped
+
+    # Container'ın içine verilen ortam değişkenleri. Resmî postgres image'ı
+    # ilk açılışta bu değerlerle kullanıcıyı ve veritabanını oluşturur.
+    environment:
+      # Yönetici kullanıcının adı. Değer .env'den gelir.
+      POSTGRES_USER: ${POSTGRES_USER}
+      # Yönetici parolası. ":?" eki: .env'de yoksa compose hata verip durur;
+      # böylece yanlışlıkla boş parolayla veritabanı açılmaz.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD .env dosyasinda tanimli olmali}
+      # İlk açılışta oluşturulacak varsayılan veritabanı.
+      POSTGRES_DB: ${POSTGRES_DB}
+
+    # Port eşlemesi "BİLGİSAYAR_ADRESİ:BİLGİSAYAR_PORTU:CONTAINER_PORTU".
+    # 127.0.0.1 ile başlamak, portu YALNIZ bu bilgisayara açar. Yazmasaydık
+    # aynı Wi-Fi'daki herkes veritabanına bağlanmayı deneyebilirdi.
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
+
+    # Volume: verinin container DIŞINDA, Docker'ın yönettiği bir alanda
+    # saklanması. Container silinip yeniden yaratılsa bile veri kalır.
+    # Sol taraf volume adı, sağ taraf postgres'in veriyi yazdığı klasör.
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+    # Healthcheck: "container çalışıyor" ile "veritabanı bağlantı kabul ediyor"
+    # aynı şey değildir. Docker bu komutu düzenli çalıştırır; başarılıysa
+    # container "healthy" sayılır. İleride servislerimiz, postgres "healthy"
+    # olmadan başlamayacak.
+    healthcheck:
+      # pg_isready: postgres'in bağlantı kabul edip etmediğini soran araç.
+      # "$$" compose'un değişkeni kendisi doldurmaması içindir; değer
+      # container içindeki ortam değişkeninden okunur.
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      # Kaç saniyede bir kontrol edilsin.
+      interval: 5s
+      # Bir kontrol en fazla ne kadar sürebilir.
+      timeout: 3s
+      # Kaç başarısız denemeden sonra "unhealthy" sayılsın.
+      retries: 10
+      # İlk açılıştaki kurulum süresi; bu sürede başarısızlıklar sayılmaz.
+      start_period: 10s
+
+# Yukarıda adı geçen volume'lerin tanımı. Boş bırakmak "Docker varsayılan
+# ayarlarla yönetsin" demektir.
+volumes:
+  postgres-data:

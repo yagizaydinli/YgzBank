@@ -1,0 +1,6 @@
+# Metin dosyaları depoda LF satır sonuyla saklanır. Windows'ta git bunları
+# çalışma klasörüne CRLF ile açabilir; ama .sh gibi container (Linux) içinde
+# çalışacak betikler her zaman LF kalmalı, yoksa "bad interpreter" hatası alırız.
+* text=auto eol=lf
+*.sh text eol=lf
+*.ps1 text eol=crlf
