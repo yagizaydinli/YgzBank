@@ -93,7 +93,7 @@ footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);font-si
     <h1>YgzBank</h1>
     <p class="lede">Bir bankanın hesap açılış sürecini microservice'lerle kurarak RabbitMQ, Kafka, Redis, kimlik doğrulama ve yetkilendirme, BFF ve rate limiting öğrenmek için yazılan proje. Sonunda React ile şube ekranı, React Native ile müşteri uygulaması gelecek. Her teknoloji ancak gerçek bir ihtiyaç doğduğunda ekleniyor.</p>
     <div class="meta"><span>Durum tarihi: 15.10.2026</span><span>Kaynak: README.md, docs/OGRENME_REHBERI.md</span></div>
-    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 0 · Adım 0.1 tamamlandı.</b> Yalnız PostgreSQL çalışıyor.</span></div>
+    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 0 · Adım 0.2 tamamlandı.</b> Onboarding servisi container'da çalışıyor; veriyi şimdilik bellekte tutuyor.</span></div>
   </header>
 
   <!-- MİMARİ -->
@@ -142,13 +142,14 @@ flowchart LR
   K --> ACC
   K --> CRM
   K --> NTF
-  OB --> PG
+  OB -.->|0.3| PG
   ACC --> PG
   CRM --> PG
+  DEV([Sen: curl / .http]) -->|"HTTP :5101"| OB
   classDef calisiyor fill:#d7f0dd,stroke:#1f7a3f,color:#14211f;
   classDef planli fill:#f2f4f5,stroke:#9aa5a8,stroke-dasharray:4 3,color:#5b6b68;
-  class PG calisiyor;
-  class RN,WEB,MBFF,BBFF,OB,CMP,ACC,CRM,NTF,RMQ,K,R,KC planli;
+  class PG,OB,DEV calisiyor;
+  class RN,WEB,MBFF,BBFF,CMP,ACC,CRM,NTF,RMQ,K,R,KC planli;
 </pre>
     </div>
     <div class="table-scroll">
@@ -169,31 +170,44 @@ flowchart LR
   <!-- SON ADIM -->
   <section id="son-adim">
     <div class="sec-head">
-      <div class="eyebrow">15.10.2026 · Adım 0.1 · commit b8a7952</div>
-      <h2>Son adım: iskelet ve ilk Docker ortamı</h2>
-      <p class="muted">Henüz servis kodu yok, bilerek. Önce ortamı tek komutla kaldırmayı ve gizli değerleri koddan ayırmayı öğrendik.</p>
+      <div class="eyebrow">15.10.2026 · Adım 0.2 · commit e193e5d</div>
+      <h2>Son adım: Onboarding servisi ve Dockerfile</h2>
+      <p class="muted">İlk microservice. Başvuruyu alıyor, doğruluyor, kişisel veriyi koruyarak cevap veriyor ve root olmayan bir kullanıcıyla container'da çalışıyor.</p>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Uç</th><th>Ne yapar</th><th>Cevap</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">POST /api/v1/applications</td><td>Başvuru oluşturur</td><td><code>201</code> + <code>Location</code>, hatalıysa <code>400</code> ve alan bazlı <code>errors</code></td></tr>
+          <tr><td class="mono">GET /api/v1/applications/{id}</td><td>Başvuruyu getirir</td><td><code>200</code>, yoksa <code>404</code> Problem Details</td></tr>
+          <tr><td class="mono">GET /health</td><td>Servis ayakta mı</td><td><code>{"status":"ok"}</code></td></tr>
+        </tbody>
+      </table>
     </div>
     <div class="two">
       <div>
-        <h3>Ne kuruldu</h3>
+        <h3>Güvenlik dersleri</h3>
         <ul class="rules">
-          <li><code>docker-compose.yml</code>: yalnız PostgreSQL 17, her satırı açıklamalı</li>
-          <li>Port yalnız <code>127.0.0.1</code>'e açık; ağdaki başka cihaz bağlanamaz</li>
-          <li>Healthcheck: <code>pg_isready</code> ile "gerçekten hazır mı"</li>
-          <li><code>.env.example</code> şablonu; gerçek parola <code>.env</code>'de, git dışında</li>
-          <li>Parola yoksa ortam hiç başlamaz (<code>:?</code>, fail closed)</li>
+          <li>Allowlist doğrulama ve uzunluk sınırları</li>
+          <li>TCKN kontrol haneleri: biçim doğrulaması, kimlik doğrulaması değil</li>
+          <li>Logda yalnız <code>ApplicationId</code> ve kanal; TCKN, e-posta, telefon yok</li>
+          <li>Cevapta TCKN maskeli, e-posta ve telefon hiç yok (veri minimizasyonu)</li>
+          <li><code>Production</code> ortamı: stack trace dışarı çıkmaz</li>
+          <li>Multi-stage image, <code>uid=1654(app)</code> ile çalışır</li>
         </ul>
       </div>
       <div>
         <h3>Doğrulandı</h3>
-<pre class="code">STATUS   Up (healthy)
-PORTS    127.0.0.1:5432->5432/tcp
+<pre class="code">POST geçerli        → 201  100******46
+POST 6 hatalı alan  → 400  6 alan mesajı
+POST {bozuk         → 400  Problem Details
+GET  /abc           → 404
+docker logs         → TCKN yok
 
-CREATE TABLE deneme; INSERT 42
-docker compose down   # container silindi
-docker compose up -d
-SELECT * FROM deneme  → 42</pre>
-        <p class="muted" style="font-size:.92rem">Container silinip yeniden yaratıldı, veri volume'de kaldı. Araya bir Docker Desktop çökmesi de girdi; veri yine kaybolmadı.</p>
+GET  {id}           → 200
+docker compose restart onboarding
+GET  {id}           → 404   # bellek gitti</pre>
+        <p class="muted" style="font-size:.92rem">Son satır bilerek bırakıldı: container yeniden başlayınca başvurular kayboluyor. 0.3'te PostgreSQL ile çözülecek.</p>
       </div>
     </div>
   </section>
@@ -206,7 +220,7 @@ SELECT * FROM deneme  → 42</pre>
       <p class="muted">Güvenli kodlama ayrı bir aşama değil, her adımın içinde.</p>
     </div>
     <ol class="road">
-      <li class="active" data-n="0"><div class="row"><h3>Temel</h3><span class="chip part">Sürüyor · 0.1 bitti</span></div><p>0.1 iskelet ve Docker · 0.2 Onboarding servisi ve Dockerfile · 0.3 Customer servisi ve servisler arası HTTP'nin sorunları</p></li>
+      <li class="active" data-n="0"><div class="row"><h3>Temel</h3><span class="chip part">Sürüyor · 0.2 bitti</span></div><p>0.1 iskelet ve Docker ✓ · 0.2 Onboarding servisi ve Dockerfile ✓ · 0.3 PostgreSQL'e kalıcılık (EF Core, migration) · 0.4 Customer servisi ve servisler arası HTTP'nin sorunları</p></li>
       <li data-n="1"><div class="row"><h3>Mesajlaşma</h3></div><p>RabbitMQ ile KYC komut kuyruğu, retry, dead-letter. Kafka ile olaylar, birden çok tüketici, replay. Outbox'ı önce elle yazmak.</p></li>
       <li data-n="2"><div class="row"><h3>Redis</h3></div><p>Idempotency, Müşteri 360 için cache-aside, TTL'li OTP.</p></li>
       <li data-n="3"><div class="row"><h3>Güvenlik</h3></div><p>Keycloak, JWT, roller, kaynak bazlı yetki, servisler arası kimlik, secret yönetimi, PII.</p></li>
@@ -224,7 +238,13 @@ SELECT * FROM deneme  → 42</pre>
       <div class="term"><b>Image / container</b><p>Image değişmez kalıp, container ondan üretilmiş çalışan kopya. Sınıf ve nesne gibi.</p></div>
       <div class="term"><b>Volume</b><p>Verinin container dışında tutulduğu alan; container silinse de veri kalır.</p></div>
       <div class="term"><b>Healthcheck</b><p>"Çalışıyor" ile "hazır" arasındaki farkı Docker'a anlatan kontrol komutu.</p></div>
-      <div class="term"><b>Secret ayırma</b><p>Parola koda değil <code>.env</code>'e; git geçmişine giren parola silinse de geçmişte kalır.</p></div>
+      <div class="term"><b>Secret ayırma</b><p>Parola koda değil <code>.env</code>'e; git'e giren parola silinmez, değiştirilir (rotate).</p></div>
+      <div class="term"><b>Dependency Injection</b><p>Metot bağımlılığını kendisi oluşturmaz, ister. Depo değişince endpoint kodu değişmez.</p></div>
+      <div class="term"><b>Allowlist doğrulama</b><p>Yasaklıları saymak yerine kabul edileni tarif et; gerisi reddedilir.</p></div>
+      <div class="term"><b>Problem Details</b><p>Her hata aynı JSON biçiminde: <code>title</code>, <code>status</code>, <code>errors</code>, <code>traceId</code>.</p></div>
+      <div class="term"><b>Multi-stage build</b><p>SDK ile derle, yalnız çıktıyı küçük çalışma image'ına taşı.</p></div>
+      <div class="term"><b>Katman önbelleği</b><p>Önce <code>.csproj</code> + restore; kod değişince paketler yeniden inmez.</p></div>
+      <div class="term"><b>Veri minimizasyonu</b><p>İstemcinin ihtiyacı olmayan kişisel veriyi gönderme; gönderilmeyen sızmaz.</p></div>
     </div>
   </section>
 
@@ -262,7 +282,8 @@ SELECT * FROM deneme  → 42</pre>
         <thead><tr><th>Tarih</th><th>Değişiklik</th><th>Öğrenilen</th></tr></thead>
         <tbody>
           <tr><td>2026-10-15</td><td><b>Sıfırdan başlangıç</b></td><td>Eski sürümde saga, outbox ve tablolar aynı anda gelmişti. Yeni kural: adım başına tek kavram, altyapı ihtiyaç doğunca.</td></tr>
-          <tr><td>2026-10-15</td><td><b>Adım 0.1</b> · <span class="mono">b8a7952</span></td><td>Compose, image/container, volume, healthcheck, secret ayırma, portu yalnız localhost'a açma.</td></tr>
+          <tr><td>2026-10-15</td><td><b>Adım 0.1</b> · <span class="mono">b8a7952</span></td><td>Compose, image/container, volume, healthcheck, secret ayırma, portu yalnız localhost'a açma. Beş soru doğru yanıtlandı.</td></tr>
+          <tr><td>2026-10-15</td><td><b>Adım 0.2</b> · <span class="mono">e193e5d</span></td><td>Minimal API, DI ve singleton, allowlist doğrulama, TCKN algoritması, Problem Details, PII'siz log, multi-stage Dockerfile, root olmayan kullanıcı. Bellekteki verinin restart'ta kaybolduğu görüldü. Windows PowerShell 5.1'de Türkçe gövde UTF-8 bayt olarak gönderilmeli.</td></tr>
         </tbody>
       </table>
     </div>
