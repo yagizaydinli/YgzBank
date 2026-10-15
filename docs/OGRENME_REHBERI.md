@@ -173,6 +173,15 @@ Kendin bozmayı da dene: `channel` alanına `mobile` yaz, TCKN'nin son hanesini 
 5. Dockerfile'da `.csproj`'u kodun geri kalanından **önce** kopyalamanın faydası ne?
 6. Container neden root yerine `app` kullanıcısıyla çalışıyor?
 
+### Yanıtlarının özeti (15.10.2026)
+
+1. **Interface tek başına yetmez.** Metot `new` ile depoyu kendisi oluştursaydı hem endpoint koduna bağlanırdı hem de her istek yeni, boş bir depo görürdü. Interface depodan **ne** beklendiğini söyler; DI onu **kimin** ve **kaç tane** oluşturacağına karar verir. Benzetme: şubede tek dosya dolabı, memurlar dolabı kendileri almaz, şube verir.
+2. **Scoped ile her istek yeni depo alırdı.** POST başvuruyu bir dolaba koyar, istek bitince dolap çöpe gider. GET yeni ve boş dolaba bakar, sonuç 404. Ama 0.3'te PostgreSQL deposu Scoped olacak: veri nesnenin içinde değil veritabanında durduğu için nesnenin ölmesi veriyi etkilemez.
+3. **Doğru: TCKN birine ait olmayabilir.** Algoritma herkese açık, kurala uyan numara üretilebilir. Üç ayrı soru var: biçim doğru mu (algoritma), böyle biri var mı (nüfus sorgusu), başvuran o mu (çip, yüz, OTP). Son ikisi KYC'nin işi.
+4. **Kişisel veri olması yetmez, ölçüt ihtiyaç.** Ad soyad da kişisel veri ama ekranda gerekli. E-posta ve telefon bu ekranda gerekmiyor (veri minimizasyonu, KVKK). Açık risk: GET'te henüz kimlik doğrulama yok (IDOR); Aşama 3'te kapanacak.
+5. **NuGet'in yanında asıl fayda katman önbelleği.** Kod değişince yalnız alttaki katmanlar yeniden çalışır; paketler yeniden inmez. Kural: az değişen üstte, sık değişen altta.
+6. **En az yetki ilkesi.** Canlı denemede `app` kullanıcısı uygulama dosyasını ezemedi, `/etc/shadow`'u okuyamadı, sistem klasörüne program koyamadı; root üçünü de yapabildi. Uygulamada açık çıkarsa saldırgan uygulamanın yetkisiyle çalışır. Container çekirdeği ana makineyle paylaştığı için root, container'dan kaçışı da kolaylaştırır.
+
 ### Sıradaki adım (0.3)
 
 Başvuruları PostgreSQL'de kalıcı hâle getirmek: EF Core, migration, servise özel veritabanı ve kullanıcı, `depends_on: service_healthy`.
