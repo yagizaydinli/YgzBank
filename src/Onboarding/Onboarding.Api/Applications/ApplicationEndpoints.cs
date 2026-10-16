@@ -36,12 +36,15 @@ public static class ApplicationEndpoints
 
     // Yeni başvuru oluşturur.
     // Parametreleri ASP.NET Core doldurur:
-    //   request       -> istek gövdesindeki JSON'dan
-    //   store, logger -> DI kapsayıcısından
-    private static IResult CreateApplication(
+    //   request                -> istek gövdesindeki JSON'dan
+    //   store, loggerFactory   -> DI kapsayıcısından
+    //   cancellationToken      -> isteğin kendisinden (istemci bağlantıyı keserse iptal olur)
+    // "async Task<IResult>": metot veritabanını beklerken thread'i serbest bırakır.
+    private static async Task<IResult> CreateApplication(
         CreateApplicationRequest request,
         IApplicationStore store,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        CancellationToken cancellationToken)
     {
         // 1) Doğrula. Hata varsa 400 + alan bazlı mesajlar (Problem Details).
         var errors = ApplicationValidator.Validate(request);
@@ -64,8 +67,8 @@ public static class ApplicationEndpoints
             Status: "Submitted",
             CreatedAt: DateTimeOffset.UtcNow);
 
-        // 3) Kaydet.
-        store.Add(application);
+        // 3) Kaydet. "await": INSERT bitene kadar bekle, ama thread'i meşgul etmeden.
+        await store.AddAsync(application, cancellationToken);
 
         // 4) Logla. Yalnız kimlik ve kanal yazıyoruz; ad, TCKN, e-posta, telefon
         //    YOK. Loglar genelde birçok kişinin erişebildiği sistemlere gider;
@@ -87,9 +90,12 @@ public static class ApplicationEndpoints
     }
 
     // Başvuruyu kimliğiyle getirir.
-    private static IResult GetApplication(Guid id, IApplicationStore store)
+    private static async Task<IResult> GetApplication(
+        Guid id,
+        IApplicationStore store,
+        CancellationToken cancellationToken)
     {
-        var application = store.Find(id);
+        var application = await store.FindAsync(id, cancellationToken);
 
         // Bulunamazsa 404. Results.Problem gövdeyi Problem Details biçiminde üretir.
         return application is null

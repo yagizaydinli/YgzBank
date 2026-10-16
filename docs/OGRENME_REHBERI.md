@@ -182,6 +182,107 @@ Kendin bozmayı da dene: `channel` alanına `mobile` yaz, TCKN'nin son hanesini 
 5. **NuGet'in yanında asıl fayda katman önbelleği.** Kod değişince yalnız alttaki katmanlar yeniden çalışır; paketler yeniden inmez. Kural: az değişen üstte, sık değişen altta.
 6. **En az yetki ilkesi.** Canlı denemede `app` kullanıcısı uygulama dosyasını ezemedi, `/etc/shadow`'u okuyamadı, sistem klasörüne program koyamadı; root üçünü de yapabildi. Uygulamada açık çıkarsa saldırgan uygulamanın yetkisiyle çalışır. Container çekirdeği ana makineyle paylaştığı için root, container'dan kaçışı da kolaylaştırır.
 
-### Sıradaki adım (0.3)
+---
 
-Başvuruları PostgreSQL'de kalıcı hâle getirmek: EF Core, migration, servise özel veritabanı ve kullanıcı, `depends_on: service_healthy`.
+## Aşama 0 · Adım 0.3: PostgreSQL'e kalıcılık
+
+### Ne yaptık
+
+Başvurular artık container yeniden başlasa da, `docker compose down` yapılsa da kaybolmuyor.
+
+| Dosya | Görevi |
+|---|---|
+| `infra/postgres/init/onboarding.sql` | Servise özel veritabanı (`onboarding`) ve kullanıcı (`onboarding_app`); idempotent |
+| `Persistence/OnboardingDbContext.cs` | C# tipi ↔ tablo eşlemesi (EF Core) |
+| `Persistence/OnboardingDbContextFactory.cs` | `dotnet ef` araçlarının uygulama çalışmadan DbContext oluşturması |
+| `Persistence/Migrations/` | Şema tarifi: `applications` tablosunu oluşturan ilk migration |
+| `Applications/ApplicationStore.cs` | Bellek deposu kaldırıldı, yerine EF Core deposu (asenkron) |
+| `Program.cs` | DbContext kaydı, Scoped depo, `/health/live` ve `/health/ready` |
+| `Dockerfile` | `migrator` aşaması: migration bundle |
+| `docker-compose.yml` | `postgres-init` ve `onboarding-migrator` işleri, `depends_on` zinciri |
+| `dotnet-tools.json` | `dotnet-ef` aracının sabit sürümü (10.0.12) |
+
+Başlatma sırası:
+
+```
+postgres (healthy) → postgres-init (biter) → onboarding-migrator (biter) → onboarding
+```
+
+### Kavramlar
+
+**Database per service.** Her microservice'in kendi veritabanı ve kendi kullanıcısı var. Denemede, başka bir servisin kullanıcısı `onboarding` veritabanına bağlanmaya çalışınca `User does not have CONNECT privilege` hatası aldı. Neden önemli? Customer servisi Onboarding'in tablosunu doğrudan okusaydı, Onboarding bir sütunun adını değiştirdiği gün Customer habersizce bozulurdu. Servisler birbirinin verisine yalnız API ya da mesaj üzerinden ulaşır. Bu bağımsızlığın bedeli: iki servisin verisini tek bir SQL JOIN ile birleştiremezsin. Bu sorunla 0.4'te karşılaşacağız.
+
+**En az yetki, veritabanında.** `onboarding_app` yalnız kendi veritabanının sahibi. Yeni kullanıcı ya da veritabanı oluşturamıyor (`Only roles with the CREATEROLE attribute may create roles`). Servisin parolası sızsa bile saldırgan diğer servislerin verisine ya da yönetici yetkisine ulaşamaz. Yönetici parolası yalnız `postgres-init` işinde kullanılıyor, uygulamada hiç yok.
+
+**Tek seferlik işler (init job).** `postgres-init` ve `onboarding-migrator` sürekli çalışmıyor: işini yapıyor ve `Exited (0)` ile kapanıyor. Compose'ta `depends_on` üç koşul alır:
+- `service_started`: container başladı (içi hazır olmayabilir).
+- `service_healthy`: healthcheck geçti (0.1'deki healthcheck burada işe yarıyor).
+- `service_completed_successfully`: iş hatasız bitti.
+
+**İdempotent betik.** Init işi her `up`'ta çalışıyor. Betik "yoksa oluştur" mantığıyla yazıldığı için ikinci çalıştırmada `CREATE` satırları atlanıyor, hata çıkmıyor. Gerçek hayatta yeniden denenebilecek her iş (deployment, migration, mesaj işleme) böyle yazılır. Bu kavram Aşama 1'de mesajlar için tekrar karşımıza çıkacak.
+
+**ORM ve EF Core.** EF Core, C# nesnelerini SQL'e çevirir: `dbContext.Applications.Add(...)` + `SaveChangesAsync` bir `INSERT`, `FirstOrDefaultAsync(a => a.Id == id)` bir `SELECT ... WHERE id = @p` olur. Değerler SQL metnine gömülmez, **parametre** olarak gider. Bu yüzden SQL injection mümkün değil. Ayrıca EF bu parametrelerin değerlerini varsayılan olarak loglamıyor: veritabanı kapalıyken alınan hata loglarında bile TCKN yok.
+
+**Migration.** Şemanın sürüm geçmişi. Model değişince `dotnet ef migrations add` yeni bir dosya üretir; EF hangi migration'ların uygulandığını `__EFMigrationsHistory` tablosunda tutar ve yalnız eksikleri uygular. İkinci `up`'ta migrator `No migrations were applied. The database is already up to date.` dedi. Paylaşılmış bir migration dosyası değiştirilmez, yenisi eklenir.
+
+**Migration neden uygulama açılışında değil?** Üretimde aynı servisten birden çok kopya aynı anda açılır; hepsi şemayı aynı anda değiştirmeye çalışırsa çakışır. Ayrıca şema değişikliği geri alınması zor bir iştir, ayrı ve denetlenebilir bir adım olmalı. Migration bundle bu yüzden ayrı bir container'da çalışıyor; gerçek projelerde CI/CD hattında ya da Kubernetes Job olarak çalışır.
+
+**Asenkron G/Ç.** Bellekteki sözlüğe erişim nanosaniye sürer; veritabanına gidiş ağ üzerinden milisaniyeler. `await` beklerken thread'i bırakır ve sunucu o sırada başka istekleri işler. `CancellationToken` sayesinde istemci bağlantıyı keserse sorgu da yarıda kesilir.
+
+**Liveness ve readiness.** Denemede PostgreSQL durdurulunca `/health/live` → `200`, `/health/ready` → `503` döndü. İki soru, iki ayrı tepki:
+- Liveness başarısızsa süreç kilitlenmiştir: **yeniden başlat**.
+- Readiness başarısızsa süreç sağlıklıdır ama bağımlılığı yoktur: **bu kopyaya istek göndermeyi kes**, yeniden başlatma. Yeniden başlatmak veritabanını geri getirmez, yalnız yük ekler.
+
+**Fail fast.** Bağlantı cümlesi yoksa uygulama açılışta anlaşılır bir mesajla çöküyor. Bağlantısız açılıp ilk istekte gizemli bir hata vermesinden iyidir.
+
+**Paket seçimi.** Sürümler tam sabit (`10.0.12`). Yalnız açık kaynak lisanslı ve yayınlanmasının üzerinden en az iki hafta geçmiş sürümler: EF Core 10.0.13 üç günlük olduğu için 10.0.12 seçildi. Yeni sürümlerde hata ve ele geçirilmiş paket (tedarik zinciri saldırısı) riski daha yüksek.
+
+### Açık konular (bilerek sonraya bırakıldı)
+
+- **Veritabanı kapalıyken POST `500` dönüyor.** Ayrıntı sızmıyor, ama doğru kod `503` olurdu ve istemci "sonra tekrar dene" diyebilirdi. Geçici hatalarda yeniden deneme (retry) ve doğru hata kodu dayanıklılık konusunda ele alınacak.
+- **TCKN veritabanında açık metin.** Yönetici `SELECT` ile görebiliyor. Alan bazlı şifreleme ve erişim denetimi güvenlik aşamasında (Aşama 3).
+- **Veritabanı bağlantısı şifresiz (TLS yok).** Şimdilik yalnız compose'un iç ağında gidiyor; Aşama 3'te ele alınacak.
+
+### Dene
+
+```powershell
+# Tüm zinciri başlat
+docker compose up -d --build
+
+# Tek seferlik işler dahil durumu gör (Exited (0) = başarıyla bitti)
+docker compose ps -a
+
+# Migrator ne yaptı?
+docker compose logs onboarding-migrator
+
+# Bir başvuru oluştur (0.2'deki $json ve komut), sonra servisi yeniden başlat
+$json = '{"firstName":"Ayşe","lastName":"Yılmaz","nationalId":"10000000146","email":"ayse@ornek.com","phone":"5321234567","channel":"MOBILE"}'
+$cevap = Invoke-RestMethod -Method Post http://127.0.0.1:5101/api/v1/applications -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json))
+docker compose restart onboarding
+Invoke-RestMethod "http://127.0.0.1:5101/api/v1/applications/$($cevap.id)"
+
+# Tabloya yönetici olarak bak
+docker compose exec postgres psql -U ygzbank_admin -d onboarding -c "SELECT id, channel, status, created_at FROM applications;"
+
+# EF'in tuttuğu migration geçmişi
+docker compose exec postgres psql -U ygzbank_admin -d onboarding -c "SELECT * FROM \"__EFMigrationsHistory\";"
+
+# Liveness ve readiness farkı: veritabanını durdur, ikisine bak, geri başlat
+docker compose stop postgres
+Invoke-WebRequest http://127.0.0.1:5101/health/live -UseBasicParsing | Select-Object StatusCode
+try { Invoke-WebRequest http://127.0.0.1:5101/health/ready -UseBasicParsing } catch { $_.Exception.Response.StatusCode.value__ }
+docker compose start postgres
+```
+
+### Kendi cümlelerinle anlat
+
+1. Customer servisi de bu PostgreSQL sunucusunu kullanacak. Neden Onboarding'in tablosunu doğrudan okumasına izin vermiyoruz?
+2. `postgres-init` neden her `up`'ta çalışabiliyor da hata vermiyor? Bu özelliğin adı ne?
+3. Migration'ı uygulama açılışında (`Program.cs` içinde) uygulasaydık, servisten 3 kopya çalışan bir ortamda ne olabilirdi?
+4. Veritabanı kapandığında `/health/live` ve `/health/ready` ne döner? Her birine verilecek doğru tepki ne?
+5. 0.2'de depo Singleton'dı, şimdi Scoped. Bu değişiklik neden artık doğru?
+6. Uygulama neden yönetici kullanıcısıyla (`ygzbank_admin`) değil, `onboarding_app` ile bağlanıyor?
+
+### Sıradaki adım (0.4)
+
+Customer servisi: kendi veritabanı, Onboarding'den HTTP ile çağrılması, ve bu senkron çağrının sorunları (Customer kapalıyken başvuruya ne olur?). Aşama 1'deki mesajlaşma ihtiyacı burada ortaya çıkacak.

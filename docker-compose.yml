@@ -75,9 +75,87 @@ services:
       start_period: 10s
 
   # ---------------------------------------------------------------------------
-  # Onboarding: hesap açılış başvurularını alan servis (Adım 0.2).
-  # Şimdilik veriyi bellekte tutuyor; PostgreSQL'e henüz bağlı DEĞİL. Bu yüzden
-  # "depends_on: postgres" da yok: ihtiyaç olmayan bağımlılık eklemiyoruz.
+  # postgres-init: servislere özel veritabanlarını ve kullanıcıları oluşturan
+  # TEK SEFERLİK iş (job). Çalışır, işini bitirir ve kapanır; sürekli çalışmaz.
+  #
+  # Neden postgres'in kendi "docker-entrypoint-initdb.d" klasörünü kullanmadık?
+  # O klasördeki betikler YALNIZ volume boşken (ilk kurulumda) çalışır. Volume'ümüz
+  # 0.1'den beri dolu; yeni bir servis eklediğimizde betik hiç çalışmazdı.
+  # Bu iş ise her "up"ta çalışır; betik idempotent olduğu için zararı yok.
+  # ---------------------------------------------------------------------------
+  postgres-init:
+    # Ayrı bir image indirmeye gerek yok: postgres image'ında psql istemcisi var.
+    image: postgres:17-alpine
+
+    # postgres "healthy" olmadan başlama. 0.1'deki healthcheck burada işe yarıyor:
+    # yalnız container'ın başlamasını değil, veritabanının bağlantı kabul
+    # etmesini bekliyoruz.
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    # psql bu ortam değişkenlerini okur, ayrıca parametre vermemize gerek kalmaz.
+    environment:
+      # Bağlanılacak sunucu. "postgres" bir servis adı: compose, aynı ağdaki
+      # container'lara servis adlarıyla birbirini bulabilecekleri bir DNS verir.
+      PGHOST: postgres
+      # Veritabanı ve kullanıcı oluşturmak yönetici yetkisi ister.
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+      # Betiğin \getenv ile okuyacağı servis parolası.
+      ONBOARDING_DB_PASSWORD: ${ONBOARDING_DB_PASSWORD:?ONBOARDING_DB_PASSWORD .env dosyasinda tanimli olmali}
+
+    # Betik klasörünü container'a bağla. ":ro" salt okunur: iş betiği değiştiremez.
+    volumes:
+      - ./infra/postgres/init:/init:ro
+
+    # Container'ın yapacağı tek iş: betiği çalıştırmak.
+    command: ["psql", "-f", "/init/onboarding.sql"]
+
+    # Tek seferlik iş: bittiğinde yeniden başlatılmasın.
+    restart: "no"
+
+  # ---------------------------------------------------------------------------
+  # onboarding-migrator: Onboarding'in tablolarını oluşturan/güncelleyen
+  # tek seferlik iş (EF Core migration bundle).
+  #
+  # Neden migration'ı uygulama açılışında yapmıyoruz? Üretimde aynı servisten
+  # birden çok kopya (instance) aynı anda açılır; hepsi aynı anda şemayı
+  # değiştirmeye çalışırsa çakışır. Şema değişikliği de denetlenebilir, ayrı bir
+  # adım olmalı. Gerçek projelerde bu iş CI/CD hattında ya da Kubernetes Job
+  # olarak çalışır; compose'taki karşılığı bu servis.
+  # ---------------------------------------------------------------------------
+  onboarding-migrator:
+    build:
+      context: .
+      dockerfile: src/Onboarding/Onboarding.Api/Dockerfile
+      # Dockerfile'daki "migrator" aşamasını derle (uygulamanın kendisini değil).
+      target: migrator
+    image: ygzbank/onboarding-migrator:dev
+
+    # Önce veritabanı ve kullanıcı oluşmuş olmalı. "service_completed_successfully":
+    # postgres-init çalışıp HATASIZ (çıkış kodu 0) bitmeden başlama.
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+
+    environment:
+      # Bağlantı cümlesi. Servisin kendi kullanıcısıyla, kendi veritabanına.
+      # .NET'te "__" (iki alt çizgi) yapılandırmada bir alt seviye demektir:
+      # ConnectionStrings__Onboarding -> ConnectionStrings:Onboarding
+      # "Gss Encryption Mode=Disable": Kerberos (GSS) kullanmıyoruz. Kapatmazsak
+      # Npgsql her bağlantıda olmayan bir sistem kütüphanesini arar ve logu
+      # "libgssapi_krb5 bulunamadı" gürültüsüyle doldurur.
+      # Not: Bağlantı şimdilik şifresiz (TLS yok); yalnız compose'un iç ağında
+      # gidiyor. Güvenlik aşamasında (Aşama 3) TLS'i ele alacağız.
+      ConnectionStrings__Onboarding: Host=postgres;Port=5432;Database=onboarding;Username=onboarding_app;Password=${ONBOARDING_DB_PASSWORD};Gss Encryption Mode=Disable
+
+    restart: "no"
+
+  # ---------------------------------------------------------------------------
+  # Onboarding: hesap açılış başvurularını alan servis.
+  # 0.3'ten beri başvuruları PostgreSQL'de kalıcı olarak saklıyor.
   # ---------------------------------------------------------------------------
   onboarding:
     # Image hazır indirilmez, bizim Dockerfile'ımızdan derlenir.
@@ -99,6 +177,14 @@ services:
       # hata sayfasında stack trace gösterir. Container'ı gerçeğe yakın, hata
       # ayrıntısı sızdırmayan hâliyle çalıştırıyoruz.
       ASPNETCORE_ENVIRONMENT: Production
+      # Migrator ile aynı bağlantı: kendi kullanıcısı, kendi veritabanı.
+      ConnectionStrings__Onboarding: Host=postgres;Port=5432;Database=onboarding;Username=onboarding_app;Password=${ONBOARDING_DB_PASSWORD};Gss Encryption Mode=Disable
+
+    # Tablolar oluşmadan servis açılmasın. Açılsaydı ilk istekte
+    # "relation does not exist" hatası alırdı.
+    depends_on:
+      onboarding-migrator:
+        condition: service_completed_successfully
 
     # Bilgisayardaki 5101 portu -> container'ın 8080 portu. Yine yalnız localhost.
     ports:

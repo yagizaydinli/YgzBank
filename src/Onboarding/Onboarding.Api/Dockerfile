@@ -36,7 +36,42 @@ COPY src/Onboarding/Onboarding.Api/ src/Onboarding/Onboarding.Api/
 RUN dotnet publish src/Onboarding/Onboarding.Api/Onboarding.Api.csproj \
     -c Release -o /app/publish --no-restore
 
+# ---- Migration bundle derleme ---------------------------------------------------
+# "build" aşamasının üstüne kurulur: kod ve paketler zaten orada.
+FROM build AS migrations-build
+
+# Yerel araç listesi (dotnet-ef 10.0.12). Sürüm sabit, makineye global kurulum yok.
+COPY dotnet-tools.json ./
+RUN dotnet tool restore
+
+# Migration bundle: tüm migration'ları içeren, tek başına çalışan bir program.
+# Çalıştığı makinede SDK ya da kaynak kod gerekmez; yalnız .NET çalışma zamanı.
+# Hangi migration'ların zaten uygulandığını veritabanından okuyup eksikleri uygular.
+RUN dotnet ef migrations bundle \
+    --project src/Onboarding/Onboarding.Api/Onboarding.Api.csproj \
+    --configuration Release \
+    --output /app/efbundle
+
+# ---- Migrator: tek seferlik migration işi ----------------------------------------
+# compose'taki onboarding-migrator servisi bu aşamayı derler (target: migrator).
+# Taban image uygulamanınkiyle aynı; Docker katmanları paylaşır, ek indirme olmaz.
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS migrator
+
+WORKDIR /app
+
+# Yalnız bundle'ı al.
+COPY --from=migrations-build /app/efbundle .
+
+# Migration da root olmadan çalışır.
+USER $APP_UID
+
+# Bundle, bağlantı cümlesini tasarım zamanı fabrikası aracılığıyla
+# ConnectionStrings__Onboarding ortam değişkeninden okur.
+ENTRYPOINT ["./efbundle"]
+
 # ---- 2. aşama: çalıştırma -----------------------------------------------------
+# DİKKAT: Bu aşama dosyanın EN SONUNDA olmalı. "target" belirtilmeden
+# derlendiğinde Docker son aşamayı derler; uygulama image'ı da bu.
 # Yalnız ASP.NET Core çalışma zamanını içeren küçük image.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 

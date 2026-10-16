@@ -2,8 +2,8 @@
 
 ## Mimari (güncel durum)
 
-> **Şu an buradayız:** Aşama 0 · Adım 0.2 tamamlandı. Onboarding servisi container'da çalışıyor,
-> veriyi şimdilik **bellekte** tutuyor (PostgreSQL bağlantısı 0.3'te).
+> **Şu an buradayız:** Aşama 0 · Adım 0.3 tamamlandı. Onboarding başvuruları PostgreSQL'deki
+> **kendi veritabanında** (`onboarding`) ve **kendi kullanıcısıyla** (`onboarding_app`) saklıyor.
 > Yeşil = çalışıyor · Gri kesikli = planlandı (henüz kod yok)
 
 ```mermaid
@@ -48,14 +48,15 @@ flowchart LR
   K --> ACC
   K --> CRM
   K --> NTF
-  OB -.->|0.3| PG
+  OB -->|onboarding DB| PG
   ACC --> PG
   CRM --> PG
   DEV([Sen: curl / .http]) -->|"HTTP :5101"| OB
+  MIG[/onboarding-migrator<br/>tek seferlik iş/] -.->|şema| PG
 
   classDef calisiyor fill:#d7f0dd,stroke:#1f7a3f,color:#14211f;
   classDef planli fill:#f2f4f5,stroke:#9aa5a8,stroke-dasharray:4 3,color:#5b6b68;
-  class PG,OB,DEV calisiyor;
+  class PG,OB,DEV,MIG calisiyor;
   class RN,WEB,MBFF,BBFF,CMP,ACC,CRM,NTF,RMQ,K,R,KC planli;
 ```
 
@@ -80,7 +81,7 @@ flowchart LR
 
 | Aşama | Konu | Durum |
 |---|---|---|
-| 0 | Temel: 0.1 iskelet ✅ · 0.2 Onboarding servisi ✅ · 0.3 PostgreSQL'e kalıcılık · 0.4 Customer servisi ve servisler arası HTTP | 🟡 Sürüyor |
+| 0 | Temel: 0.1 iskelet ✅ · 0.2 Onboarding servisi ✅ · 0.3 PostgreSQL'e kalıcılık ✅ · 0.4 Customer servisi ve servisler arası HTTP | 🟡 Sürüyor |
 | 1 | Mesajlaşma: RabbitMQ, Kafka, outbox | ⚪ |
 | 2 | Redis: idempotency, cache-aside, OTP | ⚪ |
 | 3 | Güvenlik: Keycloak, JWT, roller, kaynak bazlı yetki, secret, PII | ⚪ |
@@ -110,8 +111,24 @@ docker compose down
 
 | Servis | Adres | Not |
 |---|---|---|
-| Onboarding | http://127.0.0.1:5101 | `GET /health`, `POST /api/v1/applications`, `GET /api/v1/applications/{id}`. Örnekler: [Onboarding.http](src/Onboarding/Onboarding.Api/Onboarding.http) |
-| PostgreSQL | 127.0.0.1:5432 | Kullanıcı ve parola `.env` içinde |
+| Onboarding | http://127.0.0.1:5101 | `GET /health/live`, `GET /health/ready`, `POST /api/v1/applications`, `GET /api/v1/applications/{id}`. Örnekler: [Onboarding.http](src/Onboarding/Onboarding.Api/Onboarding.http) |
+| PostgreSQL | 127.0.0.1:5432 | Yönetici ve servis parolaları `.env` içinde |
+
+`docker compose up` her seferinde şu sırayla çalışır:
+
+```
+postgres (healthy) → postgres-init (DB ve kullanıcı, biter) → onboarding-migrator (tablolar, biter) → onboarding
+```
+
+`postgres-init` ve `onboarding-migrator` tek seferlik işlerdir; `docker compose ps -a` içinde `Exited (0)` görünmeleri normaldir.
+
+Yeni bir migration eklemek (model değişince):
+
+```powershell
+dotnet tool restore
+dotnet ef migrations add MigrationAdi --project src/Onboarding/Onboarding.Api --output-dir Persistence/Migrations
+docker compose up -d --build
+```
 
 `docker compose down -v` volume'leri de siler, yani **tüm veritabanı verisi gider**.
 
@@ -122,6 +139,9 @@ docker compose down
 - Parolalar koda ve compose dosyasına yazılmaz; `.env` git'e girmez.
 - Portlar yalnız `127.0.0.1`'e açılır.
 - Container'lar root olmayan kullanıcıyla çalışır.
+- Her servisin kendi veritabanı ve kendi kullanıcısı vardır; başka servisin veritabanına bağlanamaz.
+- Migration uygulama açılışında değil, ayrı bir iş (migrator) olarak çalışır.
+- NuGet paketleri tam sürümle sabitlenir; açık kaynak lisanslı ve en az iki haftalık sürümler seçilir.
 - Kişisel veri (TCKN, e-posta, telefon) loglanmaz; cevaplarda yalnız gerekiyorsa ve maskeli döner.
 - Yalnız açık kaynak lisanslı araç ve paket kullanılır.
 - Her adımda bu diyagram ve rota tablosu güncellenir.

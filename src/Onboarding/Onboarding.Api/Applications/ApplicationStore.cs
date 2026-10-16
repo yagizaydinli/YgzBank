@@ -1,5 +1,7 @@
-// Birden çok iş parçacığının (thread) aynı anda güvenle kullanabileceği koleksiyonlar.
-using System.Collections.Concurrent;
+// FirstOrDefaultAsync, AsNoTracking gibi EF Core metotları.
+using Microsoft.EntityFrameworkCore;
+// OnboardingDbContext bu namespace'te.
+using YgzBank.Onboarding.Api.Persistence;
 
 namespace YgzBank.Onboarding.Api.Applications;
 
@@ -7,43 +9,55 @@ namespace YgzBank.Onboarding.Api.Applications;
 // Başvuru deposu.
 //
 // Endpoint'ler verinin NEREDE saklandığını bilmez; yalnız bu arayüzü bilir.
-// Bugün veriyi bellekte tutuyoruz, 0.3'te PostgreSQL'e geçeceğiz. Geçerken
-// yalnız yeni bir sınıf yazıp Program.cs'teki kaydı değiştireceğiz.
+//
+// 0.2'den farkı: metotlar artık asenkron (Task döndürüyor). Bellekteki sözlüğe
+// erişim nanosaniyeler sürer; veritabanına gidiş ise ağ üzerinden milisaniyeler.
+// Asenkron metot beklerken thread'i bırakır, sunucu o sırada başka istekleri
+// işler. Bu yüzden G/Ç (ağ, disk) yapan her metot asenkron olmalı.
+//
+// CancellationToken: istemci bağlantıyı keserse (ör. uygulamayı kapatırsa)
+// ASP.NET Core bu jetonu iptal eder; veritabanı sorgusu da yarıda kesilir ve
+// kimsenin beklemediği bir iş için kaynak harcanmaz.
 // -----------------------------------------------------------------------------
 public interface IApplicationStore
 {
     // Yeni başvuruyu kaydeder.
-    void Add(OnboardingApplication application);
+    Task AddAsync(OnboardingApplication application, CancellationToken cancellationToken);
 
     // Kimliğe göre başvuruyu bulur; yoksa null döner.
-    OnboardingApplication? Find(Guid id);
+    Task<OnboardingApplication?> FindAsync(Guid id, CancellationToken cancellationToken);
 }
 
 // -----------------------------------------------------------------------------
-// Bellekte (RAM'de) çalışan depo.
+// PostgreSQL'de (EF Core üzerinden) çalışan depo.
 //
-// UYARI: Veri yalnız uygulama çalıştığı sürece yaşar. Container yeniden
-// başlarsa tüm başvurular kaybolur. Bu adımda bunu bilerek yapıyoruz:
-// rehberdeki denemede kaybı kendin göreceksin ve 0.3'te çözeceğiz.
+// Bellekteki depo (InMemoryApplicationStore) 0.3'te kaldırıldı; git geçmişinde
+// duruyor. Kullanılmayan kod bırakmıyoruz: okuyanın kafasını karıştırır.
+//
+// DI'a Scoped kaydedilir: her HTTP isteği kendi depo ve DbContext nesnesini
+// alır. Veri nesnenin içinde değil veritabanında durduğu için nesnenin istek
+// sonunda atılması veriyi etkilemez. Ayrı nesneler, aynı anda gelen iki isteğin
+// birbirinin yarım kalmış değişikliklerini görmesini de engeller.
 // -----------------------------------------------------------------------------
-public sealed class InMemoryApplicationStore : IApplicationStore
+public sealed class EfApplicationStore(OnboardingDbContext dbContext) : IApplicationStore
 {
-    // Web sunucusu aynı anda birçok isteği farklı thread'lerde işler. Sıradan
-    // Dictionary aynı anda yazmada bozulabilir; ConcurrentDictionary buna
-    // dayanıklıdır.
-    private readonly ConcurrentDictionary<Guid, OnboardingApplication> _applications = new();
-
-    public void Add(OnboardingApplication application)
+    public async Task AddAsync(OnboardingApplication application, CancellationToken cancellationToken)
     {
-        // TryAdd, anahtar zaten varsa false döner. Guid çakışması pratikte
-        // imkânsız; yine de sessizce üzerine yazmak yerine hata vermek doğru.
-        if (!_applications.TryAdd(application.Id, application))
-        {
-            throw new InvalidOperationException("Aynı kimlikle başvuru zaten var.");
-        }
+        // Yeni satırı EF'in takip listesine ekle. Henüz veritabanına gitmedi.
+        dbContext.Applications.Add(application);
+
+        // Takip edilen tüm değişiklikleri tek transaction'da veritabanına yaz.
+        // Burada EF bir "INSERT INTO applications ..." komutu üretir. Değerler
+        // komutun içine metin olarak gömülmez, parametre olarak gider; bu yüzden
+        // SQL injection mümkün değildir.
+        await dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    // Bulursa başvuruyu, bulamazsa null döner.
-    public OnboardingApplication? Find(Guid id) =>
-        _applications.TryGetValue(id, out var application) ? application : null;
+    public Task<OnboardingApplication?> FindAsync(Guid id, CancellationToken cancellationToken) =>
+        dbContext.Applications
+            // AsNoTracking: bu kaydı yalnız okuyacağız, değiştirmeyeceğiz. EF'in
+            // değişiklik takibi için ek bellek ve işlem harcamasına gerek yok.
+            .AsNoTracking()
+            // "SELECT ... FROM applications WHERE id = @p LIMIT 1"; yoksa null.
+            .FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
 }

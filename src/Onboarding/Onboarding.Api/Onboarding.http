@@ -6,8 +6,11 @@
 # Servisin adresi. Aşağıdaki isteklerde {{baseUrl}} yerine bu yazılır.
 @baseUrl = http://127.0.0.1:5101
 
-### Sağlık kontrolü -> 200 {"status":"ok"}
-GET {{baseUrl}}/health
+### Liveness: süreç yaşıyor mu? -> 200 Healthy
+GET {{baseUrl}}/health/live
+
+### Readiness: veritabanına ulaşabiliyor mu? -> 200 Healthy (DB kapalıysa 503 Unhealthy)
+GET {{baseUrl}}/health/ready
 
 ### Geçerli başvuru -> 201 Created + Location başlığı
 # 10000000146 kontrol haneleri doğru olan bir deneme numarasıdır.

@@ -26,4 +26,29 @@
     <RootNamespace>YgzBank.Onboarding.Api</RootNamespace>
   </PropertyGroup>
 
+  <!--
+    NuGet paketleri. Sürümler TAM sabit (10.0.12), aralık değil: aynı kod her
+    makinede ve her derlemede aynı paketlerle derlensin.
+    Kural: yalnız açık kaynak lisans; yayınlanmasının üzerinden en az iki hafta
+    geçmiş sürüm (yeni sürümlerdeki hatalara ve ele geçirilmiş paketlere karşı).
+  -->
+  <ItemGroup>
+    <!-- EF Core: C# nesnelerini veritabanı tablolarına eşleyen ORM. Lisans: MIT. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.12" />
+
+    <!-- EF Core'un PostgreSQL sürücüsü. Lisans: PostgreSQL (açık kaynak). -->
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
+
+    <!-- "dotnet ef" komutlarının (migration oluşturma, bundle) ihtiyaç duyduğu
+         araçlar. PrivateAssets=all: yalnız geliştirme zamanında kullanılır,
+         yayımlanan uygulamaya bağımlılık olarak geçmez. Lisans: MIT. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+
+    <!-- /health/ready'nin veritabanına ulaşılabiliyor mu diye bakmasını sağlar. Lisans: MIT. -->
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="10.0.12" />
+  </ItemGroup>
+
 </Project>
