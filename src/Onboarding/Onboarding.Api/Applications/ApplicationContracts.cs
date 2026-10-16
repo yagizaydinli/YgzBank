@@ -18,6 +18,13 @@ public sealed record CreateApplicationRequest(
     string? Phone,
     string? Channel);
 
+// TCKN'ye göre başvuru arama isteğinin gövdesi (0.4, Customer servisi kullanıyor).
+// TCKN neden adreste (GET /applications?nationalId=...) değil de gövdede?
+// Adresler her yerde loglanır: web sunucusu erişim logları, proxy'ler, tarayıcı
+// geçmişi, izleme araçları. Kişisel veri adrese girerse bu logların hepsine
+// sızar. Gövde ise varsayılan olarak loglanmaz.
+public sealed record SearchApplicationsRequest(string? NationalId);
+
 // Servisin başvuru bilgisi olarak dışarı verdiği cevap.
 // Dikkat: TCKN'nin tamamı yok, yalnız maskelenmiş hâli var. E-posta ve telefon
 // hiç yok. "Veri minimizasyonu": istemcinin ihtiyacı olmayan kişisel veriyi

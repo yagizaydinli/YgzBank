@@ -1,0 +1,25 @@
+# Customer servisini denemek için örnek istekler.
+# Önce: docker compose up -d
+
+@baseUrl = http://127.0.0.1:5102
+
+### Liveness ve readiness (readiness yalnız Customer'ın kendi veritabanına bakar)
+GET {{baseUrl}}/health/ready
+
+### Müşteri oluştur -> 201 (aynı TCKN ikinci kez -> 409)
+POST {{baseUrl}}/api/v1/customers
+Content-Type: application/json
+
+{
+  "firstName": "Ayşe",
+  "lastName": "Yılmaz",
+  "nationalId": "10000000146"
+}
+
+### Müşteri kartı (yalnız Customer'ın verisi; Onboarding kapalıyken de çalışır)
+GET {{baseUrl}}/api/v1/customers/BURAYA-MUSTERI-ID
+
+### Müşteri 360 (Customer + Onboarding'e HTTP çağrısı)
+# Onboarding'i "docker compose stop onboarding" ya da
+# "docker compose pause onboarding" ile bozup tekrar dene.
+GET {{baseUrl}}/api/v1/customers/BURAYA-MUSTERI-ID/overview

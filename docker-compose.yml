@@ -103,15 +103,24 @@ services:
       PGUSER: ${POSTGRES_USER}
       PGPASSWORD: ${POSTGRES_PASSWORD}
       PGDATABASE: ${POSTGRES_DB}
-      # Betiğin \getenv ile okuyacağı servis parolası.
+      # Betiğin \getenv ile okuyacağı servis parolaları.
       ONBOARDING_DB_PASSWORD: ${ONBOARDING_DB_PASSWORD:?ONBOARDING_DB_PASSWORD .env dosyasinda tanimli olmali}
+      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD:?CUSTOMER_DB_PASSWORD .env dosyasinda tanimli olmali}
 
     # Betik klasörünü container'a bağla. ":ro" salt okunur: iş betiği değiştiremez.
     volumes:
       - ./infra/postgres/init:/init:ro
 
-    # Container'ın yapacağı tek iş: betiği çalıştırmak.
-    command: ["psql", "-f", "/init/onboarding.sql"]
+    # Container'ın yapacağı tek iş: ortak betiği her servis için bir kez çalıştırmak.
+    # "set -e": komutlardan biri hata verirse dur ve hata koduyla çık; böylece
+    # compose servisleri başlatmaz. Yeni servis = buraya yeni bir satır.
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        psql -v db_name=onboarding -v app_user=onboarding_app -v password_env=ONBOARDING_DB_PASSWORD -f /init/service-database.sql
+        psql -v db_name=customer -v app_user=customer_app -v password_env=CUSTOMER_DB_PASSWORD -f /init/service-database.sql
 
     # Tek seferlik iş: bittiğinde yeniden başlatılmasın.
     restart: "no"
@@ -189,6 +198,53 @@ services:
     # Bilgisayardaki 5101 portu -> container'ın 8080 portu. Yine yalnız localhost.
     ports:
       - "127.0.0.1:${ONBOARDING_HOST_PORT:-5101}:8080"
+
+  # ---------------------------------------------------------------------------
+  # customer-migrator: Customer'ın tablolarını kuran tek seferlik iş.
+  # onboarding-migrator ile aynı desen.
+  # ---------------------------------------------------------------------------
+  customer-migrator:
+    build:
+      context: .
+      dockerfile: src/Customer/Customer.Api/Dockerfile
+      target: migrator
+    image: ygzbank/customer-migrator:dev
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+    environment:
+      ConnectionStrings__Customer: Host=postgres;Port=5432;Database=customer;Username=customer_app;Password=${CUSTOMER_DB_PASSWORD};Gss Encryption Mode=Disable
+    restart: "no"
+
+  # ---------------------------------------------------------------------------
+  # Customer: müşteri kayıtları ve Müşteri 360 (Adım 0.4).
+  # Müşteri 360 için Onboarding'i HTTP ile çağırıyor.
+  # ---------------------------------------------------------------------------
+  customer:
+    build:
+      context: .
+      dockerfile: src/Customer/Customer.Api/Dockerfile
+    image: ygzbank/customer:dev
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Customer: Host=postgres;Port=5432;Database=customer;Username=customer_app;Password=${CUSTOMER_DB_PASSWORD};Gss Encryption Mode=Disable
+      # Onboarding'in compose ağı içindeki adresi: servis adı + container'ın iç
+      # portu. Container'dan "127.0.0.1:5101" çalışmaz: container içinde
+      # 127.0.0.1, container'ın KENDİSİDİR, senin bilgisayarın değil.
+      Services__Onboarding__BaseUrl: http://onboarding:8080
+
+    # Yalnız kendi migration'ını bekliyor. "onboarding" burada YOK, bilinçli:
+    # Customer, Onboarding kapalıyken de açılabilmeli ve Onboarding'e ihtiyaç
+    # duymayan işlerini (müşteri kaydı, müşteri kartı) yapabilmeli. depends_on
+    # yalnız AÇILIŞ sırasını belirler; çalışırken Onboarding'in çökmesine karşı
+    # hiçbir koruma sağlamaz.
+    depends_on:
+      customer-migrator:
+        condition: service_completed_successfully
+
+    ports:
+      - "127.0.0.1:${CUSTOMER_HOST_PORT:-5102}:8080"
 
 # Yukarıda adı geçen volume'lerin tanımı. Boş bırakmak "Docker varsayılan
 # ayarlarla yönetsin" demektir.

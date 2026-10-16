@@ -31,7 +31,40 @@ public static class ApplicationEndpoints
         // eşleşmez (404). Böylece "abc" gibi bir değer kodumuza ulaşmaz.
         group.MapGet("/{id:guid}", GetApplication).WithName(GetByIdRouteName);
 
+        // POST /api/v1/applications/search -> TCKN'ye göre başvurular (0.4).
+        // Okuma yapan bir işlem için POST kullanmamızın tek sebebi, TCKN'yi
+        // adreste değil gövdede taşımak (bkz. SearchApplicationsRequest).
+        group.MapPost("/search", SearchApplications);
+
         return app;
+    }
+
+    // Arama sonucunda dönecek en fazla başvuru sayısı.
+    private const int SearchLimit = 50;
+
+    // Bir TCKN'ye ait başvuruları döner. Customer servisinin Müşteri 360 ekranı
+    // bu ucu çağırıyor.
+    // GÜVENLİK NOTU: Bu uçta henüz kimlik doğrulama yok; TCKN bilen herkes
+    // sorgulayabilir. Servisler arası kimlik doğrulama Aşama 3'te eklenecek.
+    private static async Task<IResult> SearchApplications(
+        SearchApplicationsRequest request,
+        IApplicationStore store,
+        CancellationToken cancellationToken)
+    {
+        // Gelen TCKN'yi de doğrula: geçersiz değerle veritabanına gitmeye gerek yok.
+        var nationalId = request.NationalId?.Trim();
+        if (!NationalIdValidator.IsValid(nationalId))
+        {
+            return Results.ValidationProblem(
+                new Dictionary<string, string[]> { ["nationalId"] = ["Geçerli bir T.C. Kimlik Numarası girin."] },
+                title: "İstek doğrulanamadı.");
+        }
+
+        var applications = await store.FindByNationalIdAsync(nationalId!, SearchLimit, cancellationToken);
+
+        // Sonuç yoksa 404 değil, boş liste: "bu kişinin başvurusu yok" geçerli bir cevap.
+        // Her başvuru yine maskelenmiş cevap biçimine çevrilir.
+        return Results.Ok(applications.Select(ApplicationResponse.From));
     }
 
     // Yeni başvuru oluşturur.

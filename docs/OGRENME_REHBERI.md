@@ -283,6 +283,130 @@ docker compose start postgres
 5. 0.2'de depo Singleton'dı, şimdi Scoped. Bu değişiklik neden artık doğru?
 6. Uygulama neden yönetici kullanıcısıyla (`ygzbank_admin`) değil, `onboarding_app` ile bağlanıyor?
 
-### Sıradaki adım (0.4)
+### Yanıtlar (16.10.2026)
 
-Customer servisi: kendi veritabanı, Onboarding'den HTTP ile çağrılması, ve bu senkron çağrının sorunları (Customer kapalıyken başvuruya ne olur?). Aşama 1'deki mesajlaşma ihtiyacı burada ortaya çıkacak.
+Bu adımda yanıtları ben yazdım; özeti:
+1. Tabloyu paylaşmak servisleri şema üzerinden gizlice bağlar; veri API ya da mesajla paylaşılır.
+2. Betik idempotent: `WHERE NOT EXISTS` ile var olan atlanır.
+3. Üç kopya aynı anda şemayı değiştirmeye çalışır; çakışma, yarım şemayla açılan kopyalar ve her kopyada fazladan DDL yetkisi.
+4. Live `200` (yeniden başlatma gerekmez), ready `503` (trafiği kes).
+5. Veri artık nesnede değil veritabanında; ayrıca DbContext thread güvenli değil ve değişiklikleri hafızasında tutar.
+6. En az yetki: sızıntıda kaybedilen en fazla Onboarding verisi olur.
+
+Kendini sınama sorusuna yanıtın doğruydu: Customer, Onboarding'e istek atarak öğrenecek. 0.4 tam olarak bu.
+
+---
+
+## Aşama 0 · Adım 0.4: Customer servisi ve servisler arası HTTP
+
+### Ne yaptık
+
+İkinci microservice'i yazdık ve iki servisi ilk kez birbiriyle konuşturduk.
+
+| Dosya | Görevi |
+|---|---|
+| `infra/postgres/init/service-database.sql` | `onboarding.sql` genelleştirildi: aynı betik her servis için değişkenle çalışıyor |
+| `src/Customer/Customer.Api/` | Yeni servis: müşteri kaydı, müşteri kartı, Müşteri 360 |
+| `Customer.Api/Onboarding/OnboardingClient.cs` | Onboarding'e HTTP isteği atan typed client |
+| `Customer.Api/Customers/NationalIdValidator.cs` | Onboarding'deki dosyanın **bilinçli kopyası** |
+| `Onboarding.Api/.../ApplicationEndpoints.cs` | Yeni uç: `POST /api/v1/applications/search` |
+| `Onboarding.Api/.../AddNationalIdIndex` | İkinci migration: TCKN'ye indeks |
+| `docker-compose.yml` | `customer-migrator`, `customer`; init işi iki servisi hazırlıyor |
+
+Müşteri 360 isteğinin yolu:
+
+```
+Sen → Customer (:5102) → customer DB'den müşteri
+                       → HTTP POST onboarding:8080/api/v1/applications/search
+                            → Onboarding → onboarding DB'den başvurular
+                       ← ikisini birleştirip döner
+```
+
+### Denemede ne gördük
+
+| Durum | Müşteri 360 | Müşteri kartı | Customer readiness |
+|---|---|---|---|
+| Her şey çalışıyor | `200`, 20-170 ms (ilk istek 2,8 sn) | `200` | `Healthy` |
+| Onboarding **kapalı** (`stop`) | `500`, **4 sn** sonra | `200`, 8 ms | `Healthy` |
+| Onboarding **donmuş** (`pause`) | `500`, **100 sn** sonra | | |
+
+### Kavramlar
+
+**Senkron çağrı = çalışma zamanı bağımlılığı.** 0.3'te tablo bağımlılığını kaldırdık, ama HTTP çağrısıyla yeni bir bağ geldi: Müşteri 360'ın başarısı ve hızı artık Onboarding'in başarısı ve hızına bağlı. Onboarding'in her sorunu Customer'a taşınıyor. Buna **zincirleme arıza (cascading failure)** denir.
+
+**Kapalı servis, donmuş servisten iyidir.** Kapalı Onboarding'de Customer 4 saniyede "bulunamadı" hatası aldı (`Name or service not known`: container ağdan çıkınca DNS adı da kayboluyor). Donmuş Onboarding ise bağlantıyı kabul etti ama hiç cevap vermedi; Customer HttpClient'ın varsayılan **100 saniyelik** zaman aşımına kadar bekledi. Gerçek hayatta donma çok daha sık görülür: aşırı yük, kilitlenmiş bir veritabanı, uzun bir GC duraklaması. Ve daha tehlikelidir: bekleyen her istek Customer'da bir bağlantı ve bellek tutar. Yoğun trafikte Customer'ın kendisi de tükenir ve tamamen sağlıklı olan "müşteri kartı" ucu bile cevap veremez hâle gelir.
+
+**Bağımsızlığı korumak.** Üç bilinçli karar Customer'ı Onboarding'den kısmen bağımsız tuttu:
+- `depends_on`'da Onboarding yok: Customer, Onboarding kapalıyken de açılabiliyor.
+- Readiness yalnız Customer'ın kendi veritabanına bakıyor. Onboarding'e de baksaydı, Onboarding kapanınca Customer da "hazır değil" sayılır ve load balancer Customer'a hiç trafik göndermezdi; müşteri kartı da çalışmazdı.
+- Müşteri kartı (`GET /customers/{id}`) Onboarding'i çağırmıyor: Onboarding kapalıyken `200` döndü.
+
+**Database per service'in bedeli.** Müşteri ve başvurular farklı veritabanlarında; tek bir SQL `JOIN` ile birleştirilemiyor. Birleştirme uygulama kodunda, ağ üzerinden yapılıyor (API composition). Bu daha yavaş ve daha kırılgan; karşılığında servisler bağımsız.
+
+**Tolerant reader.** Customer, Onboarding'in cevabındaki her alanı değil yalnız ihtiyaç duyduklarını (`id`, `channel`, `status`, `createdAt`) tanımlıyor; gerisini yok sayıyor. Onboarding cevabına yeni bir alan eklediğinde Customer bozulmuyor. İki servis C# sınıfı paylaşmıyor: aradaki sözleşme JSON'un biçimi.
+
+**Kod kopyalamak bazen doğrudur.** `NationalIdValidator` iki serviste ayrı ayrı var. Ortak bir kütüphane iki servisi derleme zamanında bağlar: kütüphane değişince ikisi birden yeniden yayınlanmak zorunda kalır. Kural: küçük, kararlı yardımcılar kopyalanabilir; iş mantığı kopyalanmaz (sahibi tek bir servis olmalı). Gerçekten ortak kod gerekirse sürümlü bir NuGet paketi olur.
+
+**Benzersizliği veritabanı uygular.** "Önce var mı diye bak, yoksa ekle" yaklaşımında iki istek aynı anda "yok" görüp ikisi de ekler (**race condition**). Denemede aynı anda 5 kayıt isteği gönderdik: tam olarak **bir** `201`, dört `409`. Kuralı benzersiz indeks (`ux_customers_national_id`) uyguluyor; kod yalnız PostgreSQL'in `23505` hata kodunu yakalayıp `409 Conflict`'e çeviriyor.
+
+**İndeks.** Onboarding'de TCKN'ye göre arama için `ix_applications_national_id` eklendi (ikinci migration). Kitabın sonundaki dizin gibi: tabloyu baştan sona okumadan "bu TCKN hangi satırlarda?" sorusunu cevaplar. Bedeli her `INSERT`'te indeksin de güncellenmesi. Onboarding'deki indeks benzersiz değil (bir kişinin çok başvurusu olabilir), Customer'daki benzersiz.
+
+**Kişisel veri adrese yazılmaz.** Arama `GET /applications?nationalId=...` değil, gövdesinde TCKN olan `POST /applications/search`. Adresler web sunucusu, proxy, tarayıcı geçmişi ve izleme araçlarının hepsinde loglanır; gövde varsayılan olarak loglanmaz.
+
+**Compose ağında adresler.** Customer, Onboarding'e `http://onboarding:8080` ile ulaşıyor: servis adı DNS adıdır ve port container'ın **iç** portudur (bilgisayara açtığımız 5101 değil). Container içinde `127.0.0.1` container'ın kendisidir.
+
+**IHttpClientFactory.** HttpClient her istekte `new` ile oluşturulup atılırsa işletim sisteminin bağlantı kaynakları tükenir (socket exhaustion); tek bir HttpClient sonsuza dek tutulursa DNS değişikliklerini kaçırır. `AddHttpClient<OnboardingClient>` alttaki bağlantı havuzunu yönetir.
+
+**Hata yolunu da test et.** Genelleştirdiğimiz init betiği, parola eksikken mesajı doğru yazıyor ama psql'in `\quit` komutu çıkış kodu almadığı için `0` (başarılı) ile çıkıyordu; compose servisleri başlatırdı. Yalnız mutlu yolu deneseydik fark etmezdik. Düzeltme: bilinçli bir SQL hatası, `ON_ERROR_STOP` ile çıkış kodu `3`.
+
+### Açık konular
+
+- **Zaman aşımı, retry ve devre kesici yok.** 0.5'in konusu.
+- **Onboarding'in arama ucunda kimlik doğrulama yok.** TCKN bilen herkes sorgulayabilir; servisler arası kimlik doğrulama Aşama 3'te.
+- **Müşteri 360, Onboarding kapalıyken tamamen hata veriyor.** Oysa müşteri bilgisi elimizde; "başvurular şu an gösterilemiyor" diyerek kısmi cevap dönebilirdik (graceful degradation). 0.5'te.
+
+### Dene
+
+```powershell
+# Tümünü derle ve başlat
+docker compose up -d --build
+docker compose ps -a
+
+# Müşteri oluştur (Türkçe karakter için UTF-8 bayt)
+$json = '{"firstName":"Ayşe","lastName":"Yılmaz","nationalId":"10000000146"}'
+$musteri = Invoke-RestMethod -Method Post http://127.0.0.1:5102/api/v1/customers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json))
+
+# Aynı isteği tekrar gönder: 409 beklenir
+try { Invoke-RestMethod -Method Post http://127.0.0.1:5102/api/v1/customers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json)) } catch { $_.Exception.Response.StatusCode.value__ }
+
+# Müşteri 360 (Customer + Onboarding)
+Invoke-RestMethod "http://127.0.0.1:5102/api/v1/customers/$($musteri.id)/overview" | ConvertTo-Json -Depth 5
+
+# 1) Onboarding'i KAPAT ve tekrar dene. Süreyi ölç.
+docker compose stop onboarding
+Measure-Command { try { Invoke-RestMethod "http://127.0.0.1:5102/api/v1/customers/$($musteri.id)/overview" } catch { $_.Exception.Response.StatusCode.value__ } }
+# Müşteri kartı hâlâ çalışıyor mu?
+Invoke-RestMethod "http://127.0.0.1:5102/api/v1/customers/$($musteri.id)"
+docker compose start onboarding
+
+# 2) Onboarding'i DONDUR ve tekrar dene. Yaklaşık 100 saniye bekleyeceksin.
+docker compose pause onboarding
+Measure-Command { try { Invoke-RestMethod "http://127.0.0.1:5102/api/v1/customers/$($musteri.id)/overview" -TimeoutSec 130 } catch { $_.Exception.Message } }
+docker compose unpause onboarding
+
+# Customer'ın logunda hatanın nedenini gör
+docker compose logs customer --tail 40
+```
+
+### Kendi cümlelerinle anlat
+
+1. Onboarding **kapalıyken** Müşteri 360 4 saniyede, **donmuşken** 100 saniyede hata verdi. Hangisi Customer için daha tehlikeli? Neden?
+2. Customer'ın readiness kontrolüne "Onboarding'e ulaşabiliyor muyum?" kontrolünü de ekleseydik, Onboarding kapanınca ne olurdu?
+3. Müşteri kaydında neden önce "bu TCKN var mı?" diye bakıp sonra eklemiyoruz?
+4. `NationalIdValidator` neden iki serviste ayrı ayrı var, ortak bir projede değil?
+5. Onboarding'deki arama ucu neden `GET ?nationalId=...` değil de `POST` gövdesiyle çalışıyor?
+6. Customer, Onboarding'in cevabındaki `fullName` alanını tanımlamıyor. Onboarding yarın cevaba yeni bir alan eklerse Customer'a ne olur?
+
+### Sıradaki adım (0.5)
+
+Dayanıklılık: Onboarding'e giden çağrıya zaman aşımı, geçici hatalarda yeniden deneme (retry) ve sürekli hata veren servise bir süre hiç gitmeyen devre kesici (circuit breaker). Bir de Onboarding yokken Müşteri 360'ın tamamen çökmek yerine kısmi cevap dönmesi.

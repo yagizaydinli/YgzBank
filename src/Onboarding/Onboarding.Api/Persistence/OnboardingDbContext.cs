@@ -60,6 +60,12 @@ public sealed class OnboardingDbContext(DbContextOptions<OnboardingDbContext> op
 
             // DateTimeOffset -> PostgreSQL "timestamp with time zone".
             entity.Property(a => a.CreatedAt).HasColumnName("created_at").IsRequired();
+
+            // İndeks (0.4): TCKN'ye göre arama hızlı olsun. Kitabın sonundaki
+            // dizin gibi: "şu TCKN hangi satırlarda?" sorusunu tabloyu baştan
+            // sona okumadan cevaplar. Bedeli: her INSERT'te indeks de güncellenir.
+            // Benzersiz (unique) DEĞİL: aynı kişinin birden çok başvurusu olabilir.
+            entity.HasIndex(a => a.NationalId).HasDatabaseName("ix_applications_national_id");
         });
     }
 }

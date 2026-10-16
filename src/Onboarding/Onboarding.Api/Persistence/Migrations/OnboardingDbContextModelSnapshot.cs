@@ -77,6 +77,9 @@ namespace YgzBank.Onboarding.Api.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("NationalId")
+                        .HasDatabaseName("ix_applications_national_id");
+
                     b.ToTable("applications", (string)null);
                 });
 #pragma warning restore 612, 618

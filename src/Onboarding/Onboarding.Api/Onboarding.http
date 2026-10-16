@@ -29,6 +29,14 @@ Content-Type: application/json
 ### Başvuruyu getir -> 200 (id'yi yukarıdaki cevaptan kopyala)
 GET {{baseUrl}}/api/v1/applications/BURAYA-ID-YAPISTIR
 
+### TCKN ile başvuru ara -> 200 + liste (yoksa boş liste). TCKN gövdede, adreste değil.
+POST {{baseUrl}}/api/v1/applications/search
+Content-Type: application/json
+
+{
+  "nationalId": "10000000146"
+}
+
 ### Geçersiz başvuru -> 400 + alan bazlı hatalar
 POST {{baseUrl}}/api/v1/applications
 Content-Type: application/json

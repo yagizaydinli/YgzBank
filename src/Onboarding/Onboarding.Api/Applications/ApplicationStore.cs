@@ -26,6 +26,10 @@ public interface IApplicationStore
 
     // Kimliğe göre başvuruyu bulur; yoksa null döner.
     Task<OnboardingApplication?> FindAsync(Guid id, CancellationToken cancellationToken);
+
+    // Bir TCKN'ye ait başvuruları en yeniden eskiye doğru döner (en fazla "limit" kadar).
+    Task<IReadOnlyList<OnboardingApplication>> FindByNationalIdAsync(
+        string nationalId, int limit, CancellationToken cancellationToken);
 }
 
 // -----------------------------------------------------------------------------
@@ -60,4 +64,19 @@ public sealed class EfApplicationStore(OnboardingDbContext dbContext) : IApplica
             .AsNoTracking()
             // "SELECT ... FROM applications WHERE id = @p LIMIT 1"; yoksa null.
             .FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
+
+    public async Task<IReadOnlyList<OnboardingApplication>> FindByNationalIdAsync(
+        string nationalId, int limit, CancellationToken cancellationToken) =>
+        await dbContext.Applications
+            .AsNoTracking()
+            // "WHERE national_id = @p". Bu sorgu national_id indeksini kullanır
+            // (AddNationalIdIndex migration'ı); indeks olmasaydı PostgreSQL her
+            // aramada tablonun TAMAMINI satır satır tarardı.
+            .Where(a => a.NationalId == nationalId)
+            // En yeni başvuru en üstte.
+            .OrderByDescending(a => a.CreatedAt)
+            // Sınırsız sonuç döndürmeyiz: tek bir istek binlerce satırı çekip
+            // servisi ve ağı yormasın.
+            .Take(limit)
+            .ToListAsync(cancellationToken);
 }
