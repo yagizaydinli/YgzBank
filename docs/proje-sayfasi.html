@@ -93,7 +93,7 @@ footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);font-si
     <h1>YgzBank</h1>
     <p class="lede">Bir bankanın hesap açılış sürecini microservice'lerle kurarak RabbitMQ, Kafka, Redis, kimlik doğrulama ve yetkilendirme, BFF ve rate limiting öğrenmek için yazılan proje. Sonunda React ile şube ekranı, React Native ile müşteri uygulaması gelecek. Her teknoloji ancak gerçek bir ihtiyaç doğduğunda ekleniyor.</p>
     <div class="meta"><span>Durum tarihi: 15.10.2026</span><span>Kaynak: README.md, docs/OGRENME_REHBERI.md</span></div>
-    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 0 · Adım 0.2 tamamlandı.</b> Onboarding servisi container'da çalışıyor; veriyi şimdilik bellekte tutuyor.</span></div>
+    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 0 · Adım 0.3 tamamlandı.</b> Onboarding başvuruları PostgreSQL'deki kendi veritabanında, kendi kullanıcısıyla saklıyor.</span></div>
   </header>
 
   <!-- MİMARİ -->
@@ -142,13 +142,14 @@ flowchart LR
   K --> ACC
   K --> CRM
   K --> NTF
-  OB -.->|0.3| PG
+  OB -->|onboarding DB| PG
   ACC --> PG
   CRM --> PG
   DEV([Sen: curl / .http]) -->|"HTTP :5101"| OB
+  MIG[/onboarding-migrator<br/>tek seferlik iş/] -.->|şema| PG
   classDef calisiyor fill:#d7f0dd,stroke:#1f7a3f,color:#14211f;
   classDef planli fill:#f2f4f5,stroke:#9aa5a8,stroke-dasharray:4 3,color:#5b6b68;
-  class PG,OB,DEV calisiyor;
+  class PG,OB,DEV,MIG calisiyor;
   class RN,WEB,MBFF,BBFF,CMP,ACC,CRM,NTF,RMQ,K,R,KC planli;
 </pre>
     </div>
@@ -170,44 +171,49 @@ flowchart LR
   <!-- SON ADIM -->
   <section id="son-adim">
     <div class="sec-head">
-      <div class="eyebrow">15.10.2026 · Adım 0.2 · commit e193e5d</div>
-      <h2>Son adım: Onboarding servisi ve Dockerfile</h2>
-      <p class="muted">İlk microservice. Başvuruyu alıyor, doğruluyor, kişisel veriyi koruyarak cevap veriyor ve root olmayan bir kullanıcıyla container'da çalışıyor.</p>
+      <div class="eyebrow">16.10.2026 · Adım 0.3 · commit 0f7a848</div>
+      <h2>Son adım: PostgreSQL'e kalıcılık</h2>
+      <p class="muted">0.2'de container yeniden başlayınca kaybolan başvurular artık kalıcı. Her servis kendi veritabanına sahip, şemayı ayrı bir migration işi kuruyor.</p>
     </div>
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Uç</th><th>Ne yapar</th><th>Cevap</th></tr></thead>
+        <thead><tr><th>Sıra</th><th>Ne</th><th>Ne zaman biter</th></tr></thead>
         <tbody>
-          <tr><td class="mono">POST /api/v1/applications</td><td>Başvuru oluşturur</td><td><code>201</code> + <code>Location</code>, hatalıysa <code>400</code> ve alan bazlı <code>errors</code></td></tr>
-          <tr><td class="mono">GET /api/v1/applications/{id}</td><td>Başvuruyu getirir</td><td><code>200</code>, yoksa <code>404</code> Problem Details</td></tr>
-          <tr><td class="mono">GET /health</td><td>Servis ayakta mı</td><td><code>{"status":"ok"}</code></td></tr>
+          <tr><td class="mono">1 postgres</td><td>Veritabanı sunucusu</td><td>Sürekli çalışır; <code>healthy</code> olunca sıradaki başlar</td></tr>
+          <tr><td class="mono">2 postgres-init</td><td><code>onboarding</code> veritabanı ve <code>onboarding_app</code> kullanıcısı (idempotent)</td><td>İşini yapıp <code>Exited (0)</code></td></tr>
+          <tr><td class="mono">3 onboarding-migrator</td><td>EF Core migration bundle: <code>applications</code> tablosu</td><td>İşini yapıp <code>Exited (0)</code></td></tr>
+          <tr><td class="mono">4 onboarding</td><td>Servis; <code>/health/live</code> ve <code>/health/ready</code></td><td>Sürekli çalışır</td></tr>
         </tbody>
       </table>
     </div>
     <div class="two">
       <div>
-        <h3>Güvenlik dersleri</h3>
+        <h3>Ne öğrenildi</h3>
         <ul class="rules">
-          <li>Allowlist doğrulama ve uzunluk sınırları</li>
-          <li>TCKN kontrol haneleri: biçim doğrulaması, kimlik doğrulaması değil</li>
-          <li>Logda yalnız <code>ApplicationId</code> ve kanal; TCKN, e-posta, telefon yok</li>
-          <li>Cevapta TCKN maskeli, e-posta ve telefon hiç yok (veri minimizasyonu)</li>
-          <li><code>Production</code> ortamı: stack trace dışarı çıkmaz</li>
-          <li>Multi-stage image, <code>uid=1654(app)</code> ile çalışır</li>
+          <li>Database per service ve veritabanında en az yetki</li>
+          <li><code>depends_on</code>: started, healthy, completed_successfully</li>
+          <li>İdempotent betik: ikinci çalıştırmada <code>CREATE</code> atlanır</li>
+          <li>EF Core, parametreli sorgu, migration ve geçmiş tablosu</li>
+          <li>Migration neden uygulama açılışında değil, ayrı bir işte</li>
+          <li>Asenkron G/Ç ve <code>CancellationToken</code></li>
+          <li>Liveness ve readiness: yeniden başlat mı, trafiği kes mi</li>
         </ul>
       </div>
       <div>
         <h3>Doğrulandı</h3>
-<pre class="code">POST geçerli        → 201  100******46
-POST 6 hatalı alan  → 400  6 alan mesajı
-POST {bozuk         → 400  Problem Details
-GET  /abc           → 404
-docker logs         → TCKN yok
+<pre class="code">restart onboarding     → GET 200
+down + up              → GET 200
+migrator 2. kez        → "already up to date"
 
-GET  {id}           → 200
-docker compose restart onboarding
-GET  {id}           → 404   # bellek gitti</pre>
-        <p class="muted" style="font-size:.92rem">Son satır bilerek bırakıldı: container yeniden başlayınca başvurular kayboluyor. 0.3'te PostgreSQL ile çözülecek.</p>
+başka servis kullanıcısı → no CONNECT privilege
+onboarding_app CREATE ROLE → reddedildi
+
+postgres stop
+  /health/live         → 200 Healthy
+  /health/ready        → 503 Unhealthy
+  POST                 → 500 (ayrıntısız)
+  loglarda TCKN        → yok</pre>
+        <p class="muted" style="font-size:.92rem">Açık konular: DB kapalıyken 500 yerine 503, TCKN'nin veritabanında açık metin olması ve DB bağlantısında TLS olmaması. Bilerek sonraya bırakıldı.</p>
       </div>
     </div>
   </section>
@@ -220,7 +226,7 @@ GET  {id}           → 404   # bellek gitti</pre>
       <p class="muted">Güvenli kodlama ayrı bir aşama değil, her adımın içinde.</p>
     </div>
     <ol class="road">
-      <li class="active" data-n="0"><div class="row"><h3>Temel</h3><span class="chip part">Sürüyor · 0.2 bitti</span></div><p>0.1 iskelet ve Docker ✓ · 0.2 Onboarding servisi ve Dockerfile ✓ · 0.3 PostgreSQL'e kalıcılık (EF Core, migration) · 0.4 Customer servisi ve servisler arası HTTP'nin sorunları</p></li>
+      <li class="active" data-n="0"><div class="row"><h3>Temel</h3><span class="chip part">Sürüyor · 0.3 bitti</span></div><p>0.1 iskelet ve Docker ✓ · 0.2 Onboarding servisi ve Dockerfile ✓ · 0.3 PostgreSQL'e kalıcılık ✓ · 0.4 Customer servisi ve servisler arası HTTP'nin sorunları</p></li>
       <li data-n="1"><div class="row"><h3>Mesajlaşma</h3></div><p>RabbitMQ ile KYC komut kuyruğu, retry, dead-letter. Kafka ile olaylar, birden çok tüketici, replay. Outbox'ı önce elle yazmak.</p></li>
       <li data-n="2"><div class="row"><h3>Redis</h3></div><p>Idempotency, Müşteri 360 için cache-aside, TTL'li OTP.</p></li>
       <li data-n="3"><div class="row"><h3>Güvenlik</h3></div><p>Keycloak, JWT, roller, kaynak bazlı yetki, servisler arası kimlik, secret yönetimi, PII.</p></li>
@@ -245,6 +251,11 @@ GET  {id}           → 404   # bellek gitti</pre>
       <div class="term"><b>Multi-stage build</b><p>SDK ile derle, yalnız çıktıyı küçük çalışma image'ına taşı.</p></div>
       <div class="term"><b>Katman önbelleği</b><p>Önce <code>.csproj</code> + restore; kod değişince paketler yeniden inmez.</p></div>
       <div class="term"><b>Veri minimizasyonu</b><p>İstemcinin ihtiyacı olmayan kişisel veriyi gönderme; gönderilmeyen sızmaz.</p></div>
+      <div class="term"><b>En az yetki</b><p>Her şey işine yetecek kadar yetkiyle çalışır: container'da <code>app</code>, veritabanında <code>onboarding_app</code>.</p></div>
+      <div class="term"><b>Database per service</b><p>Her servisin kendi veritabanı ve kullanıcısı; başka servisin tablosuna doğrudan erişim yok.</p></div>
+      <div class="term"><b>İdempotent</b><p>Kaç kez çalışırsa çalışsın sonuç aynı. Yeniden denenebilen her iş böyle yazılır.</p></div>
+      <div class="term"><b>Migration</b><p>Şemanın sürüm geçmişi; uygulananlar <code>__EFMigrationsHistory</code>'de, yalnız eksikler uygulanır.</p></div>
+      <div class="term"><b>Liveness / readiness</b><p>Süreç ölü mü (yeniden başlat), bağımlılık mı yok (trafiği kes).</p></div>
     </div>
   </section>
 
@@ -283,7 +294,8 @@ GET  {id}           → 404   # bellek gitti</pre>
         <tbody>
           <tr><td>2026-10-15</td><td><b>Sıfırdan başlangıç</b></td><td>Eski sürümde saga, outbox ve tablolar aynı anda gelmişti. Yeni kural: adım başına tek kavram, altyapı ihtiyaç doğunca.</td></tr>
           <tr><td>2026-10-15</td><td><b>Adım 0.1</b> · <span class="mono">b8a7952</span></td><td>Compose, image/container, volume, healthcheck, secret ayırma, portu yalnız localhost'a açma. Beş soru doğru yanıtlandı.</td></tr>
-          <tr><td>2026-10-15</td><td><b>Adım 0.2</b> · <span class="mono">e193e5d</span></td><td>Minimal API, DI ve singleton, allowlist doğrulama, TCKN algoritması, Problem Details, PII'siz log, multi-stage Dockerfile, root olmayan kullanıcı. Bellekteki verinin restart'ta kaybolduğu görüldü. Windows PowerShell 5.1'de Türkçe gövde UTF-8 bayt olarak gönderilmeli.</td></tr>
+          <tr><td>2026-10-15</td><td><b>Adım 0.2</b> · <span class="mono">e193e5d</span></td><td>Minimal API, DI ve singleton, allowlist doğrulama, TCKN algoritması, Problem Details, PII'siz log, multi-stage Dockerfile, root olmayan kullanıcı. Bellekteki verinin restart'ta kaybolduğu görüldü. Windows PowerShell 5.1'de Türkçe gövde UTF-8 bayt olarak gönderilmeli. Altı soru yanıtlandı; root/app farkı canlı denendi.</td></tr>
+          <tr><td>2026-10-16</td><td><b>Adım 0.3</b> · <span class="mono">0f7a848</span></td><td>Servise özel DB ve kullanıcı, idempotent init işi, EF Core ve migration bundle, depends_on zinciri, liveness/readiness. Npgsql'in Kerberos log gürültüsü bağlantı ayarıyla kapatıldı. EF Core 10.0.13 üç günlük olduğu için 10.0.12 seçildi.</td></tr>
         </tbody>
       </table>
     </div>
