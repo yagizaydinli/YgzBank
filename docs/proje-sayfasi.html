@@ -93,7 +93,7 @@ footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);font-si
     <h1>YgzBank</h1>
     <p class="lede">Bir bankanın hesap açılış sürecini microservice'lerle kurarak RabbitMQ, Kafka, Redis, kimlik doğrulama ve yetkilendirme, BFF ve rate limiting öğrenmek için yazılan proje. Sonunda React ile şube ekranı, React Native ile müşteri uygulaması gelecek. Her teknoloji ancak gerçek bir ihtiyaç doğduğunda ekleniyor.</p>
     <div class="meta"><span>Durum tarihi: 15.10.2026</span><span>Kaynak: README.md, docs/OGRENME_REHBERI.md</span></div>
-    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 0 tamamlandı (0.5).</b> Onboarding çağrısı zaman aşımı, retry ve devre kesiciyle korunuyor. Sırada Aşama 1: mesajlaşma.</span></div>
+    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 1 · Adım 1.1 tamamlandı.</b> Onboarding, Compliance'a RabbitMQ ile KYC komutu bırakıyor. Açık sorun: dual write (1.2'de outbox).</span></div>
   </header>
 
   <!-- MİMARİ -->
@@ -137,7 +137,7 @@ flowchart LR
   BBFF --> KC
   MBFF --> R
   BBFF --> R
-  OB -->|KYC komutu| RMQ --> CMP
+  OB -->|"KYC komutu (kyc.check)"| RMQ -->|"compliance.kyc-check"| CMP
   OB -->|olaylar| K
   K --> ACC
   K --> CRM
@@ -151,8 +151,8 @@ flowchart LR
   MIG[/migrator'lar<br/>tek seferlik işler/] -.->|şema| PG
   classDef calisiyor fill:#d7f0dd,stroke:#1f7a3f,color:#14211f;
   classDef planli fill:#f2f4f5,stroke:#9aa5a8,stroke-dasharray:4 3,color:#5b6b68;
-  class PG,OB,CRM,DEV,MIG calisiyor;
-  class RN,WEB,MBFF,BBFF,CMP,ACC,NTF,RMQ,K,R,KC planli;
+  class PG,OB,CRM,CMP,RMQ,DEV,MIG calisiyor;
+  class RN,WEB,MBFF,BBFF,ACC,NTF,K,R,KC planli;
 </pre>
     </div>
     <div class="table-scroll">
@@ -173,45 +173,45 @@ flowchart LR
   <!-- SON ADIM -->
   <section id="son-adim">
     <div class="sec-head">
-      <div class="eyebrow">16.10.2026 · Adım 0.5 · commit 94df25a</div>
-      <h2>Son adım: dayanıklılık</h2>
-      <p class="muted">Customer'ın Onboarding çağrısı artık zaman aşımı, yeniden deneme ve devre kesiciyle korunuyor. Onboarding yokken Müşteri 360 çökmüyor, kısmi cevap dönüyor. Aşama 0 bu adımla tamamlandı.</p>
+      <div class="eyebrow">16.10.2026 · Aşama 1 · Adım 1.1 · commit 661c5a5</div>
+      <h2>Son adım: RabbitMQ ile KYC komutu</h2>
+      <p class="muted">Onboarding artık Compliance'ı beklemiyor: "bu kişiyi kontrol et" komutunu kuyruğa bırakıp müşteriye hemen cevap dönüyor. Compliance, kuyruğu dinleyen bir işçi.</p>
     </div>
+<pre class="code">Onboarding --(kyc.check)--> [ygzbank.compliance] --> [compliance.kyc-check] --> Compliance işçisi</pre>
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Durum</th><th>0.4 korumasız</th><th>0.5</th></tr></thead>
+        <thead><tr><th>Senaryo</th><th>Sonuç</th></tr></thead>
         <tbody>
-          <tr><td>Onboarding kapalı, ilk istek</td><td><code>500</code>, 4 sn</td><td><code>200</code> kısmi, 2,6 sn</td></tr>
-          <tr><td>Onboarding kapalı, sonrakiler</td><td><code>500</code>, 4 sn</td><td><code>200</code> kısmi, <b>8 ms</b> (devre açık)</td></tr>
-          <tr><td>Onboarding donmuş, ilk istek</td><td><code>500</code>, <b>100 sn</b></td><td><code>200</code> kısmi, 2,4 sn</td></tr>
-          <tr><td>Onboarding donmuş, sonrakiler</td><td><code>500</code>, 100 sn</td><td><code>200</code> kısmi, 8 ms</td></tr>
-          <tr><td>Onboarding düzelince</td><td></td><td>15 sn sonra yarı açık deneme, tam veri</td></tr>
+          <tr><td>Normal</td><td>Başvuru <code>201</code>, 15-146 ms; KYC 1,5-3 sn ama müşteri beklemiyor</td></tr>
+          <tr><td>Compliance kapalı</td><td>Başvurular <code>201</code>, mesajlar kuyrukta bekledi, açılınca işlendi</td></tr>
+          <tr><td>İki işçi</td><td>İşler dönüşümlü dağıldı (6/6)</td></tr>
+          <tr><td>İşçi işlerken öldü</td><td>Mesaj kaybolmadı, <code>TekrarTeslim=True</code> ile yeniden geldi</td></tr>
+          <tr><td><span class="chip part">RabbitMQ kapalı</span></td><td>Müşteri <code>500</code> aldı ama başvuru <b>kaydedildi</b>, komut <b>gitmedi</b> (dual write)</td></tr>
         </tbody>
       </table>
     </div>
     <div class="two">
       <div>
-        <h3>Hat: dıştan içe</h3>
-<pre class="code">[1 Toplam zaman aşımı  3 sn]
-  [2 Retry  2 kez, üstel + jitter]
-    [3 Devre kesici  %50 / 4 / 15 sn]
-      [4 Deneme zaman aşımı  1 sn]
-        → HTTP → Onboarding</pre>
+        <h3>Ne öğrenildi</h3>
         <ul class="rules">
-          <li>Yalnız geçici hatalar ve yalnız tekrarı güvenli istekler yeniden denenir</li>
-          <li><code>null</code> = bilmiyoruz, <code>[]</code> = yok</li>
-          <li>4xx yutulmaz: bizim hatamızı gizlemesin</li>
+          <li>Kuyruk: servisler aynı anda ayakta olmak zorunda değil</li>
+          <li>Komut (tek alıcı) ve olay (çok dinleyici)</li>
+          <li>Exchange, routing key, kuyruk, bağlama, vhost</li>
+          <li>Kalıcı mesaj, publisher confirm, manuel ack</li>
+          <li>En az bir kez teslim, idempotent alıcı ihtiyacı</li>
+          <li>Prefetch ve rekabet eden tüketiciler</li>
+          <li>Topolojiyi init işi kurar; servis yalnız yazar ya da yalnız okur</li>
         </ul>
       </div>
       <div>
-        <h3>Bulgu: soğuk başlangıç</h3>
-<pre class="code">Onboarding yeniden başladı
-yarı açık deneme → 1 sn'de kesildi
-  (ilk istek ~2 sn: JIT, EF, bağlantı)
-devre yeniden açıldı
-15 sn sonra deneme → 0,43 sn ✓
-devre kapandı</pre>
-        <p class="muted" style="font-size:.92rem">Zaman aşımını ortalamaya göre değil ölçülmüş en kötü duruma göre seç, ya da servisi trafiğe açmadan ısıt. Kalıcı çözüm Aşama 1'de: Customer başvuruların kendi kopyasını olaylarla tutacak.</p>
+        <h3>Ölçüm dersleri</h3>
+<pre class="code">"işlerken öldürdüm" → iş çoktan bitmişti
+  → "KYC başladı" logunu görünce öldür
+logs --since (Z'siz) → yerel saat, 2 sa kayma
+kill sonrası tüketici "1" → broker geç fark eder
+healthcheck ping → yönetim API'si henüz kapalı
+  → check_port_connectivity</pre>
+        <p class="muted" style="font-size:.92rem">Sıradaki adım 1.2: transactional outbox ile dual write'ı kapatmak.</p>
       </div>
     </div>
   </section>
@@ -225,7 +225,7 @@ devre kapandı</pre>
     </div>
     <ol class="road">
       <li class="done" data-n="0"><div class="row"><h3>Temel</h3><span class="chip ok">Tamamlandı</span></div><p>0.1 iskelet ve Docker ✓ · 0.2 Onboarding servisi ve Dockerfile ✓ · 0.3 PostgreSQL'e kalıcılık ✓ · 0.4 Customer servisi ve servisler arası HTTP ✓ · 0.5 Dayanıklılık: zaman aşımı, retry, devre kesici ✓</p></li>
-      <li class="active" data-n="1"><div class="row"><h3>Mesajlaşma</h3><span class="chip part">Sırada</span></div><p>RabbitMQ ile KYC komut kuyruğu, retry, dead-letter. Kafka ile olaylar, birden çok tüketici, replay. Outbox'ı önce elle yazmak.</p></li>
+      <li class="active" data-n="1"><div class="row"><h3>Mesajlaşma</h3><span class="chip part">Sürüyor · 1.1 bitti</span></div><p>1.1 RabbitMQ ile KYC komutu ✓ · 1.2 Transactional outbox · 1.3 KYC sonucu, retry ve dead-letter · 1.4 Kafka ile olaylar ve Customer'ın kendi kopyası</p></li>
       <li data-n="2"><div class="row"><h3>Redis</h3></div><p>Idempotency, Müşteri 360 için cache-aside, TTL'li OTP.</p></li>
       <li data-n="3"><div class="row"><h3>Güvenlik</h3></div><p>Keycloak, JWT, roller, kaynak bazlı yetki, servisler arası kimlik, secret yönetimi, PII.</p></li>
       <li data-n="4"><div class="row"><h3>BFF ve rate limiting</h3></div><p>Mobile BFF ve Branch BFF, oturum Redis'te, kullanıcı ve IP bazlı limitler.</p></li>
@@ -259,6 +259,10 @@ devre kapandı</pre>
       <div class="term"><b>Retry + jitter</b><p>Geçici hatada artan beklemeyle tekrar dene; rastgelelik eşzamanlı dalgayı dağıtır.</p></div>
       <div class="term"><b>Devre kesici</b><p>Sürekli hata veren servise bir süre hiç gitme; kapalı, açık, yarı açık.</p></div>
       <div class="term"><b>Kısmi cevap</b><p>Bağımlılık yokken çökme; eksiği açıkça belirterek elindekini ver.</p></div>
+      <div class="term"><b>Komut / olay</b><p>Komut: "şunu yap", tek alıcı. Olay: "şu oldu", çok dinleyici.</p></div>
+      <div class="term"><b>Manuel ack</b><p>Onay işi bitince verilir; işlerken çöken işçinin mesajı kaybolmaz.</p></div>
+      <div class="term"><b>At-least-once</b><p>Mesaj birden çok kez gelebilir; alıcı idempotent olmalı.</p></div>
+      <div class="term"><b>Dual write</b><p>İki sisteme ayrı ayrı yazmak tek işlem değildir; biri başarısız olabilir.</p></div>
       <div class="term"><b>Race condition</b><p>"Bak, yoksa ekle" aynı anda iki kez geçer. Kuralı veritabanı uygulamalı.</p></div>
     </div>
   </section>
@@ -301,7 +305,8 @@ devre kapandı</pre>
           <tr><td>2026-10-15</td><td><b>Adım 0.2</b> · <span class="mono">e193e5d</span></td><td>Minimal API, DI ve singleton, allowlist doğrulama, TCKN algoritması, Problem Details, PII'siz log, multi-stage Dockerfile, root olmayan kullanıcı. Bellekteki verinin restart'ta kaybolduğu görüldü. Windows PowerShell 5.1'de Türkçe gövde UTF-8 bayt olarak gönderilmeli. Altı soru yanıtlandı; root/app farkı canlı denendi.</td></tr>
           <tr><td>2026-10-16</td><td><b>Adım 0.3</b> · <span class="mono">0f7a848</span></td><td>Servise özel DB ve kullanıcı, idempotent init işi, EF Core ve migration bundle, depends_on zinciri, liveness/readiness. Npgsql'in Kerberos log gürültüsü bağlantı ayarıyla kapatıldı. EF Core 10.0.13 üç günlük olduğu için 10.0.12 seçildi. Sorular: yanıtlar birlikte yazıldı; "Customer veriyi nasıl alacak?" sorusu doğru yanıtlandı.</td></tr>
           <tr><td>2026-10-16</td><td><b>Adım 0.4</b> · <span class="mono">a43c9d6</span></td><td>Customer servisi, typed HttpClient, Müşteri 360. Onboarding kapalıyken 4 sn, donmuşken 100 sn sonra 500. Readiness ve depends_on'da başka servis yok. Unique index ile race'te tek 201. Init betiğinin hata yolunda 0 ile çıktığı bulundu ve düzeltildi. Sorular: yanıtlar birlikte yazıldı.</td></tr>
-          <tr><td>2026-10-16</td><td><b>Adım 0.5</b> · <span class="mono">94df25a</span></td><td>Resilience hattı (Polly): 100 sn'lik bekleme 2,5 sn'ye, açık devrede 8 ms'ye indi. Kısmi cevapta null/boş liste ayrımı. Soğuk başlangıç bulgusu. Aşama 0 tamamlandı.</td></tr>
+          <tr><td>2026-10-16</td><td><b>Adım 0.5</b> · <span class="mono">94df25a</span></td><td>Resilience hattı (Polly): 100 sn'lik bekleme 2,5 sn'ye, açık devrede 8 ms'ye indi. Kısmi cevapta null/boş liste ayrımı. Soğuk başlangıç bulgusu. Aşama 0 tamamlandı. Sorular: yanıtlar birlikte yazıldı.</td></tr>
+          <tr><td>2026-10-16</td><td><b>Adım 1.1</b> · <span class="mono">661c5a5</span></td><td>RabbitMQ 4.3.5, init işiyle topoloji ve en az yetkili kullanıcılar, Compliance işçisi. Birikme, iki işçi, çökme sonrası tekrar teslim kanıtlandı. RabbitMQ kapalıyken dual write gösterildi. Dört ölçüm hatası yakalanıp düzeltildi.</td></tr>
         </tbody>
       </table>
     </div>
