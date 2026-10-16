@@ -1,3 +1,7 @@
+// Devre kesicinin fırlattığı BrokenCircuitException.
+using Polly.CircuitBreaker;
+// Zaman aşımının fırlattığı TimeoutRejectedException.
+using Polly.Timeout;
 using YgzBank.Customer.Api.Onboarding;
 
 namespace YgzBank.Customer.Api.Customers;
@@ -68,27 +72,62 @@ public static class CustomerEndpoints
 
     // Müşteri 360: kendi veritabanımızdan müşteri + Onboarding'den başvurular.
     //
-    // 0.4'TE BİLEREK KORUMASIZ: Onboarding kapalıysa ya da yavaşsa bu uç da
-    // hata verir ya da bekler. Zaman aşımı, yeniden deneme ve devre kesici 0.5'te.
+    // 0.4'te korumasızdı: Onboarding kapalıyken 4 sn, donmuşken 100 sn sonra 500.
+    // 0.5'te iki koruma var:
+    //   - HttpClient'taki dayanıklılık hattı (OnboardingResilience.cs) en fazla
+    //     3 sn bekletir ve sürekli hata varsa devreyi açar.
+    //   - Bu metot, hat da başarısız olursa ekranı çökertmek yerine müşteri
+    //     bilgisini "başvurular şu an gösterilemiyor" notuyla döner.
     private static async Task<IResult> GetCustomerOverview(
         Guid id,
         ICustomerStore store,
         OnboardingClient onboardingClient,
+        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
-        // 1) Önce kendi verimiz.
+        // 1) Önce kendi verimiz. Bu kısım Onboarding'den bağımsız.
         var customer = await store.FindAsync(id, cancellationToken);
         if (customer is null)
         {
             return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Müşteri bulunamadı.");
         }
 
-        // 2) Sonra başka bir servise ağ üzerinden istek. Bu satır artık
-        //    Customer'ın cevap süresini ve başarısını Onboarding'e bağlıyor:
-        //    Onboarding'in bütün sorunları buraya taşınır.
-        var applications = await onboardingClient.GetApplicationsByNationalIdAsync(customer.NationalId, cancellationToken);
+        // 2) Onboarding'den başvurular. Ulaşılamazsa null: "bilmiyoruz".
+        IReadOnlyList<ApplicationSummary>? applications;
+        try
+        {
+            applications = await onboardingClient.GetApplicationsByNationalIdAsync(customer.NationalId, cancellationToken);
+        }
+        // Yalnız "Onboarding'e şu an ulaşılamıyor" anlamına gelen hataları yakala:
+        //  - BrokenCircuitException: devre açık, istek hiç gönderilmedi.
+        //  - TimeoutRejectedException: zaman aşımı doldu.
+        //  - HttpRequestException (bağlantı hatası ya da 5xx): denemeler tükendi.
+        // 4xx hatalarını YAKALAMIYORUZ: Onboarding "isteğin yanlış" diyorsa bu
+        // bizim kodumuzdaki bir hatadır; sessizce "gösterilemiyor" demek hatayı
+        // gizlerdi. O durumda 500 dönsün ve logda görünsün.
+        catch (Exception ex) when (
+            ex is BrokenCircuitException or TimeoutRejectedException
+            || ex is HttpRequestException { StatusCode: null or >= System.Net.HttpStatusCode.InternalServerError })
+        {
+            // İstemci (kullanıcı) bağlantıyı kendisi kestiyse bu bir Onboarding
+            // sorunu değil; normal iptal akışı devam etsin.
+            cancellationToken.ThrowIfCancellationRequested();
 
-        // 3) İki servisin verisini birleştirip dön.
-        return Results.Ok(new CustomerOverviewResponse(CustomerResponse.From(customer), applications));
+            // Hatanın TÜRÜNÜ logla; TCKN'yi değil. Uyarı seviyesi: servis
+            // çalışıyor ama bir bağımlılığı sorunlu.
+            loggerFactory.CreateLogger("Customer.Overview").LogWarning(
+                "Onboarding'e ulaşılamadı, Müşteri 360 kısmi döndü. CustomerId={CustomerId} Neden={Reason}",
+                customer.Id,
+                ex.GetType().Name);
+
+            applications = null;
+        }
+
+        // 3) İki servisin verisini birleştirip dön. Kısmi olsa da 200: müşteri
+        //    bilgisi doğru ve eksik kısım cevapta açıkça belirtiliyor.
+        return Results.Ok(new CustomerOverviewResponse(
+            CustomerResponse.From(customer),
+            applications,
+            ApplicationsAvailable: applications is not null));
     }
 }

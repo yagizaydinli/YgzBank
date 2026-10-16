@@ -18,6 +18,11 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.12" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
+
+    <!-- 0.5: HttpClient'a zaman aşımı, yeniden deneme ve devre kesici ekler.
+         Microsoft'un paketi (MIT); altında Polly kütüphanesi çalışır (BSD-3).
+         10.11.0 iki günlük olduğu için 10.10.0 (09.09.2026) seçildi. -->
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="10.10.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>

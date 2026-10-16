@@ -31,6 +31,16 @@ public sealed record CustomerResponse(
 // veritabanından) + başvuruları (Onboarding servisinden HTTP ile).
 // İki farklı servisin verisi burada, uygulama kodunda birleşiyor; veritabanında
 // bir JOIN ile birleştirmek mümkün değil (database per service).
+//
+// 0.5: Onboarding'e ulaşılamazsa ekran tamamen hata vermez (graceful degradation):
+//   - ApplicationsAvailable = false
+//   - Applications = null
+// "null" ile "boş liste" BİLEREK farklı:
+//   []   -> "Bu müşterinin başvurusu YOK."  (bildiğimiz bir gerçek)
+//   null -> "Başvuruları şu an BİLMİYORUZ." (Onboarding'e ulaşılamadı)
+// Ulaşamadığımızda boş liste dönseydik, şube personeline yanlış bilgi vermiş
+// olurduk: "başvurusu yok" sanıp yeni başvuru açtırabilirdi.
 public sealed record CustomerOverviewResponse(
     CustomerResponse Customer,
-    IReadOnlyList<ApplicationSummary> Applications);
+    IReadOnlyList<ApplicationSummary>? Applications,
+    bool ApplicationsAvailable);

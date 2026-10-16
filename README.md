@@ -2,8 +2,8 @@
 
 ## Mimari (güncel durum)
 
-> **Şu an buradayız:** Aşama 0 · Adım 0.4 tamamlandı. Customer servisi kendi veritabanında müşteri tutuyor;
-> Müşteri 360 için Onboarding'i **senkron HTTP** ile çağırıyor (henüz korumasız: zaman aşımı, retry ve devre kesici 0.5'te).
+> **Şu an buradayız:** Aşama 0 tamamlandı (0.5). Customer, Müşteri 360 için Onboarding'i senkron HTTP ile çağırıyor;
+> çağrı zaman aşımı, yeniden deneme ve devre kesiciyle korunuyor, Onboarding yokken ekran kısmi cevap dönüyor. Sırada Aşama 1: mesajlaşma.
 > Yeşil = çalışıyor · Gri kesikli = planlandı (henüz kod yok)
 
 ```mermaid
@@ -51,7 +51,7 @@ flowchart LR
   OB -->|onboarding DB| PG
   ACC --> PG
   CRM -->|customer DB| PG
-  CRM ==>|"HTTP: TCKN ile başvurular"| OB
+  CRM ==>|"HTTP + zaman aşımı / retry / devre kesici"| OB
   DEV([Sen: curl / .http]) -->|"HTTP :5101"| OB
   DEV -->|"HTTP :5102"| CRM
   MIG[/migrator'lar<br/>tek seferlik işler/] -.->|şema| PG
@@ -83,8 +83,8 @@ flowchart LR
 
 | Aşama | Konu | Durum |
 |---|---|---|
-| 0 | Temel: 0.1 iskelet ✅ · 0.2 Onboarding servisi ✅ · 0.3 PostgreSQL'e kalıcılık ✅ · 0.4 Customer servisi ve servisler arası HTTP ✅ · 0.5 Dayanıklılık: zaman aşımı, retry, devre kesici | 🟡 Sürüyor |
-| 1 | Mesajlaşma: RabbitMQ, Kafka, outbox | ⚪ |
+| 0 | Temel: 0.1 iskelet ✅ · 0.2 Onboarding servisi ✅ · 0.3 PostgreSQL'e kalıcılık ✅ · 0.4 Customer servisi ve servisler arası HTTP ✅ · 0.5 Dayanıklılık: zaman aşımı, retry, devre kesici ✅ | ✅ Tamamlandı |
+| 1 | Mesajlaşma: RabbitMQ, Kafka, outbox | 🟡 Sırada |
 | 2 | Redis: idempotency, cache-aside, OTP | ⚪ |
 | 3 | Güvenlik: Keycloak, JWT, roller, kaynak bazlı yetki, secret, PII | ⚪ |
 | 4 | BFF'ler ve rate limiting | ⚪ |

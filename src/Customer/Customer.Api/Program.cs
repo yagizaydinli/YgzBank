@@ -34,13 +34,16 @@ var onboardingBaseUrl = builder.Configuration["Services:Onboarding:BaseUrl"]
 // Typed HttpClient kaydı: OnboardingClient isteyen herkese, taban adresi
 // ayarlanmış ve IHttpClientFactory'nin yönettiği bir HttpClient verilir.
 //
-// 0.4'TE BİLEREK DOKUNMADIĞIMIZ AYAR: HttpClient'ın varsayılan zaman aşımı
-// 100 SANİYE. Onboarding cevap vermezse Müşteri 360 isteği 100 saniye asılı
-// kalır. Rehberdeki denemede bunu göreceğiz; 0.5'te düzelteceğiz.
+// 0.4'te bu çağrı korumasızdı: donmuş Onboarding'i 100 saniye (HttpClient'ın
+// varsayılan zaman aşımı) bekledik. 0.5'te dayanıklılık hattı eklendi
+// (OnboardingResilience.cs): toplam 3 sn zaman aşımı, yeniden deneme, devre
+// kesici, deneme başına 1 sn. HttpClient'ın 100 sn'lik kendi zaman aşımı en
+// dışta yedek olarak duruyor; hattın 3 sn'si ondan önce devreye girer.
 builder.Services.AddHttpClient<OnboardingClient>(client =>
-{
-    client.BaseAddress = new Uri(onboardingBaseUrl);
-});
+    {
+        client.BaseAddress = new Uri(onboardingBaseUrl);
+    })
+    .AddOnboardingResilience();
 
 // Readiness yalnız KENDİ veritabanımıza bakıyor, Onboarding'e BAKMIYOR.
 // Neden? Onboarding kapanınca Customer "hazır değil" deseydi, load balancer

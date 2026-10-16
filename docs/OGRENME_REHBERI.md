@@ -407,6 +407,120 @@ docker compose logs customer --tail 40
 5. Onboarding'deki arama ucu neden `GET ?nationalId=...` değil de `POST` gövdesiyle çalışıyor?
 6. Customer, Onboarding'in cevabındaki `fullName` alanını tanımlamıyor. Onboarding yarın cevaba yeni bir alan eklerse Customer'a ne olur?
 
-### Sıradaki adım (0.5)
+### Yanıtlar (16.10.2026)
 
-Dayanıklılık: Onboarding'e giden çağrıya zaman aşımı, geçici hatalarda yeniden deneme (retry) ve sürekli hata veren servise bir süre hiç gitmeyen devre kesici (circuit breaker). Bir de Onboarding yokken Müşteri 360'ın tamamen çökmek yerine kısmi cevap dönmesi.
+Bu adımda da yanıtları ben yazdım; özeti:
+1. Donmuş servis daha tehlikeli: bekleyen istekler Customer'ın kaynaklarını tüketir ve sağlıklı uçları da çökertir.
+2. Customer da "hazır değil" sayılır ve Onboarding'siz yapabileceği işler de durur: arıza yayılır.
+3. "Bak, yoksa ekle" aynı anda iki kez geçer (race condition); benzersiz indeks bunu atomik yapar.
+4. Ortak proje servisleri derleme zamanında bağlar; küçük, kararlı yardımcı kopyalanabilir, iş mantığı kopyalanmaz.
+5. Adresler her yerde loglanır; kişisel veri gövdede taşınır.
+6. Hiçbir şey olmaz (tolerant reader). Ama alan **silmek** ya da **adını değiştirmek** bozucu değişikliktir; yeni API sürümü gerekir.
+
+---
+
+## Aşama 0 · Adım 0.5: Dayanıklılık (resilience)
+
+### Ne yaptık
+
+0.4'te gördüğümüz iki sorunu çözdük: donmuş Onboarding'i 100 saniye beklemek ve Onboarding yokken Müşteri 360'ın tamamen çökmesi.
+
+| Dosya | Görevi |
+|---|---|
+| `Customer.Api/Onboarding/OnboardingResilience.cs` | Dört katmanlı dayanıklılık hattı |
+| `Customer.Api/Program.cs` | `AddHttpClient<OnboardingClient>().AddOnboardingResilience()` |
+| `Customer.Api/Customers/CustomerEndpoints.cs` | Onboarding'e ulaşılamazsa kısmi cevap |
+| `Customer.Api/Customers/CustomerContracts.cs` | `applicationsAvailable` alanı; `null` ile `[]` farkı |
+| `Customer.Api.csproj` | `Microsoft.Extensions.Http.Resilience` 10.10.0 (MIT, altında Polly, BSD-3) |
+
+### Hat: dıştan içe dört katman
+
+```
+[1 Toplam zaman aşımı: 3 sn]
+   [2 Yeniden deneme: en fazla 2 kez daha, ~200 ms → ~400 ms, jitter]
+      [3 Devre kesici: 30 sn'de en az 4 deneme ve %50 hata → 15 sn açık]
+         [4 Deneme başına zaman aşımı: 1 sn]
+            → HTTP → Onboarding
+```
+
+### Denemede ne gördük
+
+| Durum | 0.4 (korumasız) | 0.5 |
+|---|---|---|
+| Onboarding kapalı, ilk istek | `500`, 4 sn | `200` kısmi, 2,6 sn |
+| Onboarding kapalı, sonraki istekler | `500`, 4 sn | `200` kısmi, **8 ms** (devre açık, Onboarding'e hiç gidilmiyor) |
+| Onboarding donmuş, ilk istek | `500`, **100 sn** | `200` kısmi, 2,4 sn |
+| Onboarding donmuş, sonraki istekler | `500`, 100 sn | `200` kısmi, 8 ms |
+| Onboarding düzelince | | 15 sn sonra yarı açık deneme → tam veri |
+| Müşteri kartı (hep) | `200` | `200` |
+
+### Kavramlar
+
+**Zaman aşımı (timeout).** Cevap vermeyen bir servisi ne kadar bekleyeceğine **sen** karar ver, varsayılana bırakma. İki ayrı zaman aşımı var: toplam (kullanıcının en fazla bekleyeceği süre, 3 sn) ve deneme başına (tek bir donmuş denemenin bütün süreyi yememesi için, 1 sn). Süre dolan deneme başarısız sayılır ve yeniden denenebilir.
+
+**Yeniden deneme (retry).** Ağ kısa bir an kopabilir, servis o an yeniden başlıyor olabilir. Bu **geçici** hatalarda tekrar denemek çoğu zaman işe yarar. Üç kural:
+- **Yalnız geçici hatalar:** bağlantı hatası, zaman aşımı, 5xx, 408, 429. `400` ya da `404` yeniden denenmez; istek yanlışsa tekrar göndermek sonucu değiştirmez.
+- **Artan bekleme ve jitter:** hemen ve sabit aralıkla denemek zorlanan servisi daha da yorar. Bekleme katlanır (exponential backoff); üstüne eklenen küçük rastgelelik (jitter), yüzlerce istemcinin aynı anda tekrar denemesini (thundering herd) dağıtır.
+- **Yalnız tekrarlanması güvenli isteklerde:** arama yalnız okuma yaptığı için iki kez çalışması zararsız. "Başvuru oluştur" yeniden denenseydi, ilk deneme aslında başarılı olmuş ama cevabı yolda kaybolmuşsa **iki başvuru** oluşurdu. Bunun çözümü idempotency anahtarı (Aşama 2).
+
+**Devre kesici (circuit breaker).** Evdeki sigorta gibi çalışır:
+- **Kapalı:** istekler geçer, hatalar sayılır.
+- **Açık:** hata oranı eşiği aşınca istekler Onboarding'e **hiç gitmeden** anında reddedilir. Denemede istekler 2,5 saniyeden 8 ms'ye düştü.
+- **Yarı açık:** bekleme süresi bitince tek bir deneme isteği geçer; başarılıysa devre kapanır, değilse yeniden açılır.
+
+Faydası iki yönlü: Customer boşuna beklemez, zorlanan Onboarding de üstüne binen yükten kurtulup toparlanabilir. Retry tek başına zorlanan servise **daha çok** yük bindirir; devre kesici bunu dengeler.
+
+**Kısmi cevap (graceful degradation).** Onboarding'e ulaşılamayınca Müşteri 360 artık çökmüyor: müşteri bilgisi tam, başvurular için `"applicationsAvailable": false` ve `"applications": null` dönüyor. `null` ile boş liste **bilerek farklı**:
+- `[]` → "bu müşterinin başvurusu **yok**" (bildiğimiz bir gerçek)
+- `null` → "başvuruları şu an **bilmiyoruz**"
+
+Boş liste dönseydik şube personeli "başvurusu yok" sanıp mükerrer başvuru açtırabilirdi. Ekranda (Aşama 6) bu, "başvurular şu an gösterilemiyor" uyarısı olacak.
+
+**Hangi hataları yutmalı?** Kısmi cevap yalnız "Onboarding'e şu an ulaşılamıyor" anlamındaki hatalarda veriliyor: devre açık, zaman aşımı, bağlantı hatası ya da 5xx. Onboarding `400` dönerse bu **bizim** kodumuzdaki bir hata demektir; onu "gösterilemiyor" diye gizlemek hatayı haftalarca fark edilmez kılar. O durumda `500` döner ve logda görünür.
+
+**Bulgu: soğuk başlangıç ile kısa zaman aşımının çatışması.** Onboarding yeniden başladıktan sonraki ilk yarı açık deneme başarısız oldu. Yeni açılan servis ilk isteği yaklaşık 2 saniyede cevaplıyor (kod ilk kez derleniyor, EF modeli kuruluyor, veritabanı bağlantısı açılıyor); 1 saniyelik deneme zaman aşımı buna takıldı ve devre yeniden açıldı. Yarıda kesilen istek Onboarding'i yine de ısıttığı için bir sonraki yarı açık deneme 0,43 saniyede başarılı oldu. Toparlanma yalnız 15 saniye gecikti. Gerçek projelerde çözümler: servisi trafiğe açmadan önce ısıtmak (warm-up), ya da zaman aşımını ortalama süreye değil ölçülmüş en kötü durumlara (p99) göre seçmek. **Sayıları tahminle değil, ölçerek seç.**
+
+### Hâlâ çözülmeyen
+
+Bütün bu korumalar **sorunu hafifletiyor ama ortadan kaldırmıyor**: Onboarding kapalıyken Müşteri 360 hâlâ başvuruları gösteremiyor. Kalıcı çözüm, Customer'ın başvuru bilgisini **kendi tarafında** tutması: Onboarding "başvuru alındı" olayını yayınlar, Customer dinleyip kendi kopyasını günceller. O zaman Onboarding kapalıyken bile Müşteri 360 tam çalışır. Bu, Aşama 1'in (Kafka) konusu.
+
+### Dene
+
+```powershell
+docker compose up -d --build customer
+
+# Normal
+$id = 'MUSTERI-ID'   # 0.4'te oluşturduğun müşterinin id'si
+Invoke-RestMethod "http://127.0.0.1:5102/api/v1/customers/$id/overview" | ConvertTo-Json -Depth 5
+
+# Onboarding'i durdur ve art arda 5 kez dene; sürelere bak
+docker compose stop onboarding
+1..5 | ForEach-Object { (Measure-Command { $script:r = Invoke-RestMethod "http://127.0.0.1:5102/api/v1/customers/$id/overview" }).TotalMilliseconds; "available: $($r.applicationsAvailable)" }
+
+# Devre kesicinin loglarını gör
+docker compose logs customer --since 2m | Select-String "Circuit|ulaşılamadı"
+
+# Onboarding'i geri aç; 15 sn bekle ve tekrar dene
+docker compose start onboarding
+Start-Sleep 16
+Invoke-RestMethod "http://127.0.0.1:5102/api/v1/customers/$id/overview" | ConvertTo-Json -Depth 5
+
+# Aynısını dondurarak dene: docker compose pause onboarding / unpause onboarding
+```
+
+İlk denemede ya da Onboarding'in yeniden başlatılmasından sonra devrenin bir tur daha açık kaldığını görebilirsin: yukarıdaki "soğuk başlangıç" bulgusu.
+
+### Kendi cümlelerinle anlat
+
+Bu adımda en az birini sen yanıtla, ben düzelteyim:
+
+1. Retry tek başına neden zorlanan bir servisi daha kötü hâle getirebilir? Devre kesici bunu nasıl dengeliyor?
+2. Arama isteğini yeniden denemek güvenli; "başvuru oluştur" isteğini yeniden denemek neden tehlikeli?
+3. Onboarding'e ulaşılamadığında `applications` için neden boş liste değil de `null` dönüyoruz?
+4. Onboarding `400` döndüğünde neden kısmi cevap vermiyoruz da `500` dönüyoruz?
+5. Toplam zaman aşımı (3 sn) ve deneme başına zaman aşımı (1 sn) neden ikisi birden var?
+6. Bütün bu korumalara rağmen Onboarding kapalıyken Müşteri 360 hâlâ neyi gösteremiyor? Bunun kalıcı çözümü ne?
+
+### Sıradaki: Aşama 1, mesajlaşma
+
+İlk adım (1.1): RabbitMQ ile KYC kontrolü. Başvuru alındığında Onboarding, Compliance servisine "bu kişiyi kontrol et" **komutunu** kuyruğa bırakır; Compliance yavaş bir dış servisi (nüfus sorgusu) taklit eden bir işçiyle (worker) bunu işler. Onboarding'in Compliance'ı beklemediğini, Compliance kapalıyken bile başvuru alınmaya devam ettiğini göreceğiz.
