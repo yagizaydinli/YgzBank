@@ -521,6 +521,143 @@ Bu adımda en az birini sen yanıtla, ben düzelteyim:
 5. Toplam zaman aşımı (3 sn) ve deneme başına zaman aşımı (1 sn) neden ikisi birden var?
 6. Bütün bu korumalara rağmen Onboarding kapalıyken Müşteri 360 hâlâ neyi gösteremiyor? Bunun kalıcı çözümü ne?
 
-### Sıradaki: Aşama 1, mesajlaşma
+### Yanıtlar (16.10.2026)
 
-İlk adım (1.1): RabbitMQ ile KYC kontrolü. Başvuru alındığında Onboarding, Compliance servisine "bu kişiyi kontrol et" **komutunu** kuyruğa bırakır; Compliance yavaş bir dış servisi (nüfus sorgusu) taklit eden bir işçiyle (worker) bunu işler. Onboarding'in Compliance'ı beklemediğini, Compliance kapalıyken bile başvuru alınmaya devam ettiğini göreceğiz.
+1. Retry yükü katlar (retry fırtınası); devre kesici servise bir süre hiç gitmeyerek toparlanma payı verir.
+2. Zaman aşımında isteğin işlenip işlenmediği bilinmez; tekrar göndermek çift başvuru açabilir. Çözüm: Idempotency-Key (Aşama 2).
+3. `[]` "yok", `null` "bilmiyoruz" demek. "Bilmiyorum" ile "yok" asla aynı gösterilmez.
+4. `400` bizim hatamız; gizlenirse fark edilmez. Geçici dış sorunlara esnek ol, kendi hatanı gizleme.
+5. Deneme başına süre tek donmuş denemenin her şeyi yemesini engeller; toplam süre kullanıcıya verilen sözdür.
+6. Başvuruları gösteremiyor. Kalıcı çözüm: Customer'ın olaylarla güncellenen kendi kopyası (eventual consistency).
+
+---
+
+# Aşama 1: Mesajlaşma
+
+## Aşama 1 · Adım 1.1: RabbitMQ ile KYC komutu
+
+### Ne yaptık
+
+Başvuru alındığında Onboarding artık Compliance'a "bu kişinin kimliğini kontrol et" **komutunu** RabbitMQ kuyruğuna bırakıyor. Compliance, kuyruğu dinleyen bir arka plan işçisi.
+
+```
+Onboarding --(kyc.check)--> [exchange: ygzbank.compliance] --> [kuyruk: compliance.kyc-check] --> Compliance işçisi
+```
+
+| Dosya | Görevi |
+|---|---|
+| `docker-compose.yml` | `rabbitmq` (4.3.5, yönetim arayüzü yalnız localhost), `rabbitmq-init`, `compliance` |
+| `infra/rabbitmq/init.sh` | vhost, exchange, kuyruk, bağlama, servis kullanıcıları ve yetkileri (idempotent, yönetim API'si) |
+| `Onboarding.Api/Messaging/KycCheckRequested.cs` | Komutun biçimi (`kyc.check.v1`) |
+| `Onboarding.Api/Messaging/RabbitMqPublisher.cs` | Tek bağlantı, publisher confirm, kalıcı mesaj |
+| `Onboarding.Api/Applications/ApplicationEndpoints.cs` | Kayıttan sonra komutu bırakma (bilerek dual write) |
+| `src/Compliance/Compliance.Worker/` | Yeni servis: kuyruğu dinleyen işçi, taklit nüfus sorgusu (1,5-3 sn) |
+
+Seçilen sürümler: `rabbitmq:4.3.5-management-alpine` (MPL 2.0), `RabbitMQ.Client` 7.2.2 (Apache-2.0 / MPL-2.0), `curlimages/curl:8.22.0`. Hepsi en az iki haftalık. Bilerek MassTransit gibi üst seviye bir kütüphane kullanmadık: kavramları arada sihir olmadan görmek için.
+
+### Denemede ne gördük
+
+| Senaryo | Sonuç |
+|---|---|
+| Normal | Başvuru `201`, **15-146 ms**. KYC 1,5-3 sn sürüyor ama müşteri beklemiyor |
+| TCKN 9 ile başlıyor | KYC `Rejected` (taklit kural) |
+| Compliance **kapalı**, 3 başvuru | Üçü de `201`; kuyrukta 3 mesaj bekledi; Compliance açılınca üçü işlendi |
+| İki işçi (`--scale compliance=2`), 10 iş | İşçiler işleri dönüşümlü aldı, her biri 6 iş bitirdi |
+| İşçi KYC **sırasında öldürüldü** | Mesaj kuyrukta kaldı; işçi açılınca `TekrarTeslim=True` ile geldi ve tamamlandı |
+| **RabbitMQ kapalı** | Müşteri `500` aldı, ama başvuru veritabanına **kaydedildi**; KYC komutu **hiç gitmedi** (dual write) |
+| RabbitMQ geri geldi | Onboarding ve Compliance kendiliğinden yeniden bağlandı |
+
+### Kavramlar
+
+**Senkron çağrı yerine kuyruk.** 0.4'te Customer, Onboarding'i HTTP ile çağırıp **bekliyordu**; Onboarding'in her sorunu Customer'a taşındı. Burada Onboarding, Compliance'ı beklemiyor: komutu kuyruğa bırakıp hemen müşteriye cevap dönüyor. Compliance kapalıysa ya da yavaşsa iş kuyrukta birikir, kaybolmaz. İki servis artık **aynı anda ayakta olmak zorunda değil** (temporal decoupling). Bedeli: sonuç hemen belli değil. Başvuru "alındı" ama KYC'si henüz yapılmadı; sistem bir süre "arada" bir durumda.
+
+**Komut ve olay.**
+- **Komut:** "Şunu yap." Belli bir alıcıya gider, tek bir alıcı işler. Ad bir istek bildirir (`KycCheckRequested`). RabbitMQ kuyruğuna uyar.
+- **Olay:** "Şu oldu." Kimin dinlediğini bilmeden yayınlanır, birçok servis bağımsız dinler. Ad geçmiş zamandır (`ApplicationSubmitted`). Kafka'ya uyar (1.4).
+
+**RabbitMQ'nun parçaları.**
+- **Exchange:** posta sıralama merkezi. Gönderen kuyruğu bilmez; mesajı exchange'e bir **routing key** (adres etiketi) ile bırakır. `direct` türü, etiketi birebir eşleşen kuyruğa iletir.
+- **Kuyruk:** mesajın işlenene kadar beklediği yer. `quorum` türü (RabbitMQ 4'te önerilen) mesajları diske yazar ve sonsuza dek başarısız olan mesajları döndürmez.
+- **Bağlama (binding):** "Bu exchange'e bu etiketle gelen mesaj bu kuyruğa." Gönderen ile alıcı arasındaki tek bağ bu; birbirlerini tanımıyorlar.
+- **vhost:** RabbitMQ içinde ayrı bir alan. Yetkiler vhost bazında verilir.
+
+**Mesajın kaybolmaması için üç ayar.**
+- **Kalıcı mesaj** (`DeliveryMode = Persistent`) ve **kalıcı kuyruk:** RabbitMQ yeniden başlasa da mesaj diskte.
+- **Publisher confirm:** Onboarding, RabbitMQ "aldım ve yazdım" demeden "gönderdim" saymıyor. `mandatory: true` ile hiçbir kuyruğa gitmeyen mesaj sessizce çöpe atılmıyor, hata dönüyor.
+- **Manuel onay (ack):** Compliance onayı mesajı **aldığında** değil **işi bittiğinde** veriyor. Denemede işçi KYC'nin ortasında öldürüldü: onay gitmediği için mesaj kuyrukta kaldı ve işçi açılınca yeniden geldi.
+
+**En az bir kez teslim (at-least-once).** Manuel onayın bir yan etkisi var: iş bitmiş ama onay gönderilemeden çökülürse, mesaj **ikinci kez** gelir. Yani alıcı aynı mesajı birden fazla alabilir ve işlemi bunu tolere edecek şekilde (**idempotent**) yazılmalı. KYC sorgusu yalnız okuma yaptığı için şimdilik zararsız; sonucu kaydetmeye başlayınca (1.3) bunu çözeceğiz.
+
+**Prefetch ve rekabet eden tüketiciler (competing consumers).** İki işçi aynı kuyruğu dinleyince işler aralarında paylaşılır: yatay ölçekleme `--scale compliance=2` kadar kolay. `prefetch = 1` her işçinin aynı anda tek iş almasını sağlıyor. Daha yüksek olsaydı, bir işçi önündeki onlarca mesajla uğraşırken diğeri boşta bekleyebilirdi. Denemede işler 6/6 dağıldı.
+
+**Zehirli mesaj (poison message).** Bozuk JSON ya da bilinmeyen tipte bir mesaj kaç kez denenirse denensin işlenemez. Kuyruğa geri koymak sonsuz döngü demek; bu yüzden `requeue: false` ile reddediliyor. **Şu an bu mesaj kayboluyor.** 1.3'te bir "dead-letter" kuyruğuna gidecek, sonradan incelenebilecek.
+
+**Topolojiyi kim kurar?** Kuyruk ve exchange'i servisler değil `rabbitmq-init` işi kuruyor; yöntem `postgres-init` ile aynı. Böylece servis kullanıcılarına "oluşturma" yetkisi gerekmiyor:
+- `onboarding_app`: yalnız `ygzbank.compliance` exchange'ine **yazabilir**.
+- `compliance_app`: yalnız `compliance.kyc-check` kuyruğundan **okuyabilir**.
+- İkisinin de yönetim arayüzüne giriş yetkisi yok.
+
+**Mesajda kişisel veri.** KYC için TCKN ve ad soyad gerekli, mesajda var. Yani bu veriler RabbitMQ'nun diskinde ve yönetim arayüzünde görülebilir. Bu yüzden kuyruğu okuma yetkisi tek bir kullanıcıda; e-posta ve telefon ise mesaja hiç eklenmedi (veri minimizasyonu).
+
+**Healthcheck, bağımlının ihtiyacına göre.** İlk denemede RabbitMQ healthcheck'i `ping` idi: düğüm ayaktaydı ama init işinin konuştuğu yönetim API'si (15672) henüz açılmamıştı, init işi düştü. `check_port_connectivity` ile düzeldi. 0.1'deki "çalışıyor ≠ hazır" dersinin bir başka yüzü.
+
+**Sabit hostname.** RabbitMQ veriyi `rabbit@<hostname>` klasöründe tutuyor. Container yeniden yaratıldığında hostname değişseydi, volume'deki eski kuyrukları ve mesajları bulamazdı. Compose'ta `hostname: rabbitmq` bunu engelliyor.
+
+**Dual write (bilerek bırakıldı).** Onboarding önce veritabanına, sonra RabbitMQ'ya yazıyor. Bu iki yazma **tek bir işlem değil**. RabbitMQ kapalıyken:
+- Müşteri `500` aldı ve "başvurum alınmadı" sanıyor.
+- Başvuru ise veritabanına kaydedildi ve sonsuza dek `Submitted` durumunda kalacak, çünkü KYC komutu hiç gitmedi.
+- Müşteri tekrar denerse ikinci bir başvuru oluşur.
+
+Sırayı tersine çevirmek de çözmez: önce mesaj gidip sonra kayıt başarısız olursa, Compliance veritabanında olmayan bir başvuruyu kontrol eder. Çözüm **transactional outbox** (1.2): mesaj, başvuruyla **aynı veritabanı işleminde** bir "giden kutusu" tablosuna yazılır; ayrı bir süreç onu sonradan RabbitMQ'ya taşır.
+
+### Denemede kendi hatalarım (ölçüm dersleri)
+
+İki test ilk seferde yanlış sonuç verdi; ikisi de kodda değil **ölçümdeydi**:
+- İşçiyi "işlerken" öldürdüğümü sandım, ama araya giren komutlar yüzünden iş çoktan bitmişti. Çözüm: "KYC başladı" logunu görür görmez öldürmek.
+- `docker logs --since` saat dilimi eki (`Z`) olmadan yerel saat sayıyor; Budapeşte'de 2 saat geriden saydığı için eski logları da topladı.
+- RabbitMQ, ölen bir istemcinin bağlantısını hemen değil kısa bir gecikmeyle fark ediyor; öldürmenin hemen ardından kuyrukta tüketici hâlâ "1" görünüyordu.
+
+Ders: Dağıtık sistemde bir şeyin "çalışmadığına" karar vermeden önce **ölçümün kendisini doğrula**.
+
+### Dene
+
+```powershell
+docker compose up -d --build
+
+# RabbitMQ yönetim arayüzü: http://127.0.0.1:15672 (kullanıcı/parola .env'deki RABBITMQ_ADMIN_*)
+# Queues sekmesinde compliance.kyc-check'i aç.
+
+# Bir başvuru gönder ve Compliance'ın logunu izle
+$json = '{"firstName":"Ayşe","lastName":"Yılmaz","nationalId":"10000000146","email":"ayse@ornek.com","phone":"5321234567","channel":"MOBILE"}'
+Invoke-RestMethod -Method Post http://127.0.0.1:5101/api/v1/applications -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json))
+docker compose logs compliance --tail 5
+
+# Compliance'ı durdur, birkaç başvuru gönder, kuyruğa bak (yönetim arayüzünde "Ready" artar)
+docker compose stop compliance
+# ... başvuruları gönder ...
+docker compose exec rabbitmq rabbitmqctl list_queues -p ygzbank name messages_ready consumers
+docker compose start compliance
+
+# İki işçi
+docker compose up -d --scale compliance=2 compliance
+docker compose logs compliance --tail 20
+docker compose up -d --scale compliance=1 compliance
+
+# Dual write: RabbitMQ'yu durdur, başvuru gönder (500 alırsın), sonra veritabanına bak
+docker compose stop rabbitmq
+docker compose exec postgres psql -U ygzbank_admin -d onboarding -c "SELECT id, status, created_at FROM applications ORDER BY created_at DESC LIMIT 3;"
+docker compose start rabbitmq
+```
+
+### Kendi cümlelerinle anlat
+
+1. 0.4'teki HTTP çağrısıyla buradaki kuyruk arasındaki temel fark ne? Compliance kapalıyken ikisinde ne olur?
+2. Compliance onayı (ack) mesajı aldığında değil işi bitince veriyor. Neden?
+3. "En az bir kez teslim" ne demek? Alıcı tarafında neye dikkat etmek gerekir?
+4. `prefetch = 1` yerine `100` seçseydik, iki işçili denemede ne değişirdi?
+5. Neden servis kullanıcılarına kuyruk oluşturma yetkisi vermedik?
+6. RabbitMQ kapalıyken müşteri `500` aldı ama başvuru kaydedildi. Bu neden tehlikeli? Sırayı tersine çevirmek neden çözmüyor?
+
+### Sıradaki adım (1.2)
+
+**Transactional outbox:** Başvuru ve "gönderilecek mesaj" aynı veritabanı işleminde kaydedilecek. Ayrı bir arka plan işi giden kutusunu okuyup RabbitMQ'ya taşıyacak. RabbitMQ kapalıyken de başvuru `201` alacak, mesaj RabbitMQ geri gelince gidecek. Geçen sürümde saga ile aynı anda gelip kafa karıştıran outbox'ı bu kez tek başına, elle yazacağız.

@@ -2,8 +2,8 @@
 
 ## Mimari (güncel durum)
 
-> **Şu an buradayız:** Aşama 0 tamamlandı (0.5). Customer, Müşteri 360 için Onboarding'i senkron HTTP ile çağırıyor;
-> çağrı zaman aşımı, yeniden deneme ve devre kesiciyle korunuyor, Onboarding yokken ekran kısmi cevap dönüyor. Sırada Aşama 1: mesajlaşma.
+> **Şu an buradayız:** Aşama 1 · Adım 1.1 tamamlandı. Onboarding her başvuruda Compliance'a **RabbitMQ** üzerinden KYC komutu bırakıyor;
+> Compliance işçisi kuyruğu işliyor. Bilerek açık bırakılan sorun: **dual write** (RabbitMQ kapalıyken başvuru kaydediliyor ama komut gitmiyor). Çözüm 1.2'de: outbox.
 > Yeşil = çalışıyor · Gri kesikli = planlandı (henüz kod yok)
 
 ```mermaid
@@ -43,7 +43,7 @@ flowchart LR
   BBFF --> KC
   MBFF --> R
   BBFF --> R
-  OB -->|KYC komutu| RMQ --> CMP
+  OB -->|"KYC komutu (kyc.check)"| RMQ -->|"compliance.kyc-check"| CMP
   OB -->|olaylar| K
   K --> ACC
   K --> CRM
@@ -58,8 +58,8 @@ flowchart LR
 
   classDef calisiyor fill:#d7f0dd,stroke:#1f7a3f,color:#14211f;
   classDef planli fill:#f2f4f5,stroke:#9aa5a8,stroke-dasharray:4 3,color:#5b6b68;
-  class PG,OB,CRM,DEV,MIG calisiyor;
-  class RN,WEB,MBFF,BBFF,CMP,ACC,NTF,RMQ,K,R,KC planli;
+  class PG,OB,CRM,CMP,RMQ,DEV,MIG calisiyor;
+  class RN,WEB,MBFF,BBFF,ACC,NTF,K,R,KC planli;
 ```
 
 **Her teknoloji neden var:**
@@ -84,7 +84,7 @@ flowchart LR
 | Aşama | Konu | Durum |
 |---|---|---|
 | 0 | Temel: 0.1 iskelet ✅ · 0.2 Onboarding servisi ✅ · 0.3 PostgreSQL'e kalıcılık ✅ · 0.4 Customer servisi ve servisler arası HTTP ✅ · 0.5 Dayanıklılık: zaman aşımı, retry, devre kesici ✅ | ✅ Tamamlandı |
-| 1 | Mesajlaşma: RabbitMQ, Kafka, outbox | 🟡 Sırada |
+| 1 | Mesajlaşma: 1.1 RabbitMQ ile KYC komutu ✅ · 1.2 Transactional outbox · 1.3 KYC sonucu, retry ve dead-letter · 1.4 Kafka ile olaylar ve Customer'ın kendi kopyası | 🟡 Sürüyor |
 | 2 | Redis: idempotency, cache-aside, OTP | ⚪ |
 | 3 | Güvenlik: Keycloak, JWT, roller, kaynak bazlı yetki, secret, PII | ⚪ |
 | 4 | BFF'ler ve rate limiting | ⚪ |
@@ -115,13 +115,17 @@ docker compose down
 |---|---|---|
 | Onboarding | http://127.0.0.1:5101 | `GET /health/live`, `GET /health/ready`, `POST /api/v1/applications`, `GET /api/v1/applications/{id}`, `POST /api/v1/applications/search`. Örnekler: [Onboarding.http](src/Onboarding/Onboarding.Api/Onboarding.http) |
 | Customer | http://127.0.0.1:5102 | `GET /health/live`, `GET /health/ready`, `POST /api/v1/customers`, `GET /api/v1/customers/{id}`, `GET /api/v1/customers/{id}/overview`. Örnekler: [Customer.http](src/Customer/Customer.Api/Customer.http) |
+| Compliance | (port yok) | Arka plan işçisi; `compliance.kyc-check` kuyruğunu dinler. Ölçeklemek: `docker compose up -d --scale compliance=2` |
+| RabbitMQ yönetim arayüzü | http://127.0.0.1:15672 | `RABBITMQ_ADMIN_USER` / `RABBITMQ_ADMIN_PASSWORD` (`.env`). Mesaj portu (5672) dışarı açık değil |
 | PostgreSQL | 127.0.0.1:5432 | Yönetici ve servis parolaları `.env` içinde |
 
 `docker compose up` her seferinde şu sırayla çalışır:
 
 ```
-postgres (healthy) → postgres-init (DB'ler ve kullanıcılar, biter) ─┬→ onboarding-migrator (biter) → onboarding
+postgres (healthy) → postgres-init (DB'ler ve kullanıcılar, biter) ─┬→ onboarding-migrator (biter) ─┐
                                                                  └→ customer-migrator (biter)   → customer
+rabbitmq (healthy) → rabbitmq-init (vhost, exchange, kuyruk, kullanıcılar, biter) ─┬──────────────┴→ onboarding
+                                                                                   └→ compliance
 ```
 
 Customer, Onboarding'i **beklemez**: biri kapalıyken öteki açılabilir. `postgres-init` ve migrator'lar tek seferlik işlerdir; `docker compose ps -a` içinde `Exited (0)` görünmeleri normaldir.
@@ -148,6 +152,7 @@ docker compose up -d --build
 - Migration uygulama açılışında değil, ayrı bir iş (migrator) olarak çalışır.
 - NuGet paketleri tam sürümle sabitlenir; açık kaynak lisanslı ve en az iki haftalık sürümler seçilir.
 - Kişisel veri (TCKN, e-posta, telefon) loglanmaz; cevaplarda yalnız gerekiyorsa ve maskeli döner. Adrese (URL) de yazılmaz.
-- Servisler birbirinin kodunu referans almaz; yalnız HTTP/JSON (ileride mesaj) sözleşmesiyle konuşur.
+- Servisler birbirinin kodunu referans almaz; yalnız HTTP/JSON ya da mesaj sözleşmesiyle (tip adı + JSON, ör. `kyc.check.v1`) konuşur.
+- Kuyruk/exchange'i servisler değil init işi kurar; servis kullanıcıları yalnız yazar ya da yalnız okur.
 - Yalnız açık kaynak lisanslı araç ve paket kullanılır.
 - Her adımda bu diyagram ve rota tablosu güncellenir.

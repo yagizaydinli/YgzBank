@@ -75,6 +75,72 @@ services:
       start_period: 10s
 
   # ---------------------------------------------------------------------------
+  # RabbitMQ: komut kuyrukları (Aşama 1.1).
+  # Bir servisin başka bir servise "şunu yap" demesi için. Gönderen işin
+  # bitmesini beklemez; mesaj kuyrukta, alıcı hazır olana kadar güvenle bekler.
+  # ---------------------------------------------------------------------------
+  rabbitmq:
+    # "management": yönetim arayüzü ve HTTP API'si dahil sürüm. Sürüm tam
+    # sabit (4.3.5). Lisans: MPL 2.0 (açık kaynak).
+    image: rabbitmq:4.3.5-management-alpine
+
+    # RabbitMQ verisini "rabbit@<hostname>" adlı düğüm klasöründe tutar.
+    # Container yeniden yaratıldığında hostname değişirse, volume'deki eski
+    # veriyi (kuyruktaki mesajları) BULAMAZ. Sabit hostname bunu engeller.
+    hostname: rabbitmq
+
+    restart: unless-stopped
+
+    environment:
+      # İlk açılışta oluşturulacak yönetici. Parola .env'den.
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_ADMIN_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_ADMIN_PASSWORD:?RABBITMQ_ADMIN_PASSWORD .env dosyasinda tanimli olmali}
+
+    # Yalnız yönetim arayüzü dışarı açık (tarayıcıdan bakmak için).
+    # Mesaj portu (5672) bilgisayara AÇILMIYOR: yalnız compose ağındaki
+    # servisler kullanıyor. Gereğinden fazlasını açma.
+    ports:
+      - "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"
+
+    # Kuyruklar ve içlerindeki kalıcı mesajlar burada saklanır.
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+
+    # "Çalışıyor" ile "hazır" farklı. İlk denemede "ping" kullandık: düğüm
+    # ayaktaydı ama init işinin konuştuğu yönetim API'si (15672) henüz
+    # açılmamıştı ve init işi "bağlanamadım" diye düştü. Healthcheck, bana
+    # bağımlı olanların İHTİYAÇ DUYDUĞU şey hazır mı diye bakmalı:
+    # check_port_connectivity tüm portların (5672 AMQP, 15672 yönetim) bağlantı
+    # kabul ettiğini doğrular.
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  # ---------------------------------------------------------------------------
+  # rabbitmq-init: vhost, exchange, kuyruk ve servis kullanıcılarını kuran
+  # tek seferlik iş. postgres-init'in RabbitMQ karşılığı (infra/rabbitmq/init.sh).
+  # ---------------------------------------------------------------------------
+  rabbitmq-init:
+    # Yalnız curl içeren küçük bir image. Lisans: curl lisansı (MIT benzeri).
+    image: curlimages/curl:8.22.0
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      RABBITMQ_ADMIN_USER: ${RABBITMQ_ADMIN_USER}
+      RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_ADMIN_PASSWORD}
+      ONBOARDING_MQ_PASSWORD: ${ONBOARDING_MQ_PASSWORD:?ONBOARDING_MQ_PASSWORD .env dosyasinda tanimli olmali}
+      COMPLIANCE_MQ_PASSWORD: ${COMPLIANCE_MQ_PASSWORD:?COMPLIANCE_MQ_PASSWORD .env dosyasinda tanimli olmali}
+    volumes:
+      - ./infra/rabbitmq:/init:ro
+    # curl image'ının varsayılan komutu curl; biz betiğimizi çalıştırıyoruz.
+    entrypoint: ["sh", "/init/init.sh"]
+    restart: "no"
+
+  # ---------------------------------------------------------------------------
   # postgres-init: servislere özel veritabanlarını ve kullanıcıları oluşturan
   # TEK SEFERLİK iş (job). Çalışır, işini bitirir ve kapanır; sürekli çalışmaz.
   #
@@ -188,11 +254,20 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       # Migrator ile aynı bağlantı: kendi kullanıcısı, kendi veritabanı.
       ConnectionStrings__Onboarding: Host=postgres;Port=5432;Database=onboarding;Username=onboarding_app;Password=${ONBOARDING_DB_PASSWORD};Gss Encryption Mode=Disable
+      # RabbitMQ (1.1): yalnız ygzbank.compliance exchange'ine YAZABİLEN kullanıcı.
+      RabbitMq__Host: rabbitmq
+      RabbitMq__VirtualHost: ygzbank
+      RabbitMq__User: onboarding_app
+      RabbitMq__Password: ${ONBOARDING_MQ_PASSWORD}
 
     # Tablolar oluşmadan servis açılmasın. Açılsaydı ilk istekte
     # "relation does not exist" hatası alırdı.
+    # rabbitmq-init (1.1): exchange ve kuyruk kurulmadan mesaj bırakılırsa
+    # RabbitMQ kanalı kapatır. Topoloji hazır olmadan başlama.
     depends_on:
       onboarding-migrator:
+        condition: service_completed_successfully
+      rabbitmq-init:
         condition: service_completed_successfully
 
     # Bilgisayardaki 5101 portu -> container'ın 8080 portu. Yine yalnız localhost.
@@ -248,5 +323,29 @@ services:
 
 # Yukarıda adı geçen volume'lerin tanımı. Boş bırakmak "Docker varsayılan
 # ayarlarla yönetsin" demektir.
+  # ---------------------------------------------------------------------------
+  # Compliance: KYC komutlarını kuyruktan alıp işleyen arka plan işçisi (1.1).
+  # HTTP portu yok; dışarıdan istek almıyor.
+  # ---------------------------------------------------------------------------
+  compliance:
+    build:
+      context: .
+      dockerfile: src/Compliance/Compliance.Worker/Dockerfile
+    image: ygzbank/compliance:dev
+    restart: unless-stopped
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      # Yalnız compliance.kyc-check kuyruğunu OKUYABİLEN kullanıcı.
+      RabbitMq__Host: rabbitmq
+      RabbitMq__VirtualHost: ygzbank
+      RabbitMq__User: compliance_app
+      RabbitMq__Password: ${COMPLIANCE_MQ_PASSWORD}
+    # Kuyruk kurulmadan dinlemeye başlama. Onboarding'i BEKLEMİYOR: iki servis
+    # birbirini tanımıyor, aralarında yalnız kuyruk var.
+    depends_on:
+      rabbitmq-init:
+        condition: service_completed_successfully
+
 volumes:
   postgres-data:
+  rabbitmq-data:

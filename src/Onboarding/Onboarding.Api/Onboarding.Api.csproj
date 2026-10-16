@@ -49,6 +49,12 @@
 
     <!-- /health/ready'nin veritabanına ulaşılabiliyor mu diye bakmasını sağlar. Lisans: MIT. -->
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="10.0.12" />
+
+    <!-- 1.1: RabbitMQ'nun resmî .NET istemcisi. Üst seviye bir kütüphane
+         (MassTransit gibi) yerine bilerek bu: exchange, routing key, publisher
+         confirm gibi kavramları arada sihir olmadan görmek için.
+         Lisans: Apache-2.0 / MPL-2.0. Sürüm 7.2.2 (05.08.2026). -->
+    <PackageReference Include="RabbitMQ.Client" Version="7.2.2" />
   </ItemGroup>
 
 </Project>

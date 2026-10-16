@@ -1,0 +1,24 @@
+<!--
+  Compliance (uyum: KYC / AML) servisinin proje dosyası. (1.1)
+  "Microsoft.NET.Sdk.Worker": web sunucusu OLMAYAN, arka planda sürekli
+  çalışan bir uygulama. HTTP isteği almıyor; kuyruktan mesaj okuyor.
+  Diğer ayarların açıklaması Onboarding.Api.csproj'da.
+-->
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>YgzBank.Compliance.Worker</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Worker'ın temeli (Host, BackgroundService, logging, yapılandırma). Lisans: MIT. -->
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.12" />
+    <!-- RabbitMQ istemcisi; Onboarding ile aynı sürüm. -->
+    <PackageReference Include="RabbitMQ.Client" Version="7.2.2" />
+  </ItemGroup>
+
+</Project>

@@ -1,5 +1,8 @@
 <Solution>
   <Folder Name="/src/" />
+  <Folder Name="/src/Compliance/">
+    <Project Path="src/Compliance/Compliance.Worker/Compliance.Worker.csproj" />
+  </Folder>
   <Folder Name="/src/Customer/">
     <Project Path="src/Customer/Customer.Api/Customer.Api.csproj" />
   </Folder>

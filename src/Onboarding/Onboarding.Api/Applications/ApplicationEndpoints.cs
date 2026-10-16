@@ -1,3 +1,6 @@
+// RabbitMqPublisher ve KycCheckRequested bu namespace'te.
+using YgzBank.Onboarding.Api.Messaging;
+
 namespace YgzBank.Onboarding.Api.Applications;
 
 // -----------------------------------------------------------------------------
@@ -76,6 +79,7 @@ public static class ApplicationEndpoints
     private static async Task<IResult> CreateApplication(
         CreateApplicationRequest request,
         IApplicationStore store,
+        RabbitMqPublisher publisher,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -114,7 +118,32 @@ public static class ApplicationEndpoints
             application.Id,
             application.Channel);
 
-        // 5) 201 Created dön. Location başlığı yeni başvurunun adresini taşır
+        // 5) KYC kontrolünü İSTE (1.1). Compliance'ı HTTP ile çağırıp sonucu
+        //    BEKLEMİYORUZ: nüfus sorgusu yavaş ve dış bir servise bağlı. Komutu
+        //    kuyruğa bırakıyoruz; Compliance hazır olduğunda işleyecek. Müşteri
+        //    "başvurunuz alındı" cevabını hemen alıyor.
+        //
+        //    BİLEREK BIRAKILAN SORUN (dual write): Yukarıda veritabanına yazdık,
+        //    burada RabbitMQ'ya yazıyoruz. İki ayrı sisteme yazma TEK bir işlem
+        //    değil. RabbitMQ şu an kapalıysa başvuru kaydedilmiş olur ama KYC
+        //    komutu hiç gitmez; başvuru sonsuza dek "Submitted"ta kalır. Ters
+        //    sıra da çözüm değil (mesaj gider ama kayıt başarısız olabilir).
+        //    Rehberdeki denemede bunu göreceğiz; çözümü (transactional outbox)
+        //    sonraki adımlarda.
+        await publisher.PublishAsync(
+            KycCheckRequested.Exchange,
+            KycCheckRequested.RoutingKey,
+            KycCheckRequested.MessageType,
+            messageId: Guid.NewGuid(),
+            new KycCheckRequested(
+                application.Id,
+                application.NationalId,
+                application.FirstName,
+                application.LastName,
+                RequestedAt: DateTimeOffset.UtcNow),
+            cancellationToken);
+
+        // 6) 201 Created dön. Location başlığı yeni başvurunun adresini taşır
         //    (/api/v1/applications/{id}); istemci durumu oradan sorgulayabilir.
         return Results.CreatedAtRoute(
             GetByIdRouteName,

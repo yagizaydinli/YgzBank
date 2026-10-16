@@ -13,6 +13,8 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 // Başvuru ile ilgili sınıflar (endpoint'ler, depo) bu namespace'te.
 using YgzBank.Onboarding.Api.Applications;
+// RabbitMqPublisher bu namespace'te.
+using YgzBank.Onboarding.Api.Messaging;
 // Veritabanı bağlamı (OnboardingDbContext) bu namespace'te.
 using YgzBank.Onboarding.Api.Persistence;
 
@@ -44,6 +46,11 @@ builder.Services.AddDbContext<OnboardingDbContext>(options => options.UseNpgsql(
 // ömür. Endpoint'ler yalnız IApplicationStore'u bildiği için bu değişiklikten
 // etkilenmedi (yalnız asenkron hâle geldiler).
 builder.Services.AddScoped<IApplicationStore, EfApplicationStore>();
+
+// RabbitMQ'ya mesaj bırakan sınıf (1.1). Singleton: içindeki bağlantı pahalı,
+// uygulama boyunca tek bağlantı açık tutulur. Uygulama kapanırken DI kapsayıcısı
+// DisposeAsync'i çağırır ve bağlantı düzgünce kapanır.
+builder.Services.AddSingleton<RabbitMqPublisher>();
 
 // Sağlık kontrolleri. "ready" etiketli kontrol, veritabanına basit bir sorgu
 // atar. Liveness/readiness ayrımı aşağıda, endpoint'lerde açıklanıyor.
