@@ -106,17 +106,19 @@ html{scroll-behavior:smooth}
 
 <div class="wrap">
   <header class="hero">
-    <div class="eyebrow">YgzBank · Aşama 1.1'e kadar · 16.10.2026</div>
+    <div class="eyebrow">YgzBank · Aşama 1.2'ye kadar · 16.10.2026</div>
     <h1>Kod Haritası</h1>
-    <p class="lede">Bir istek geldiğinde hangi sınıfın hangi metodu çalışıyor, veri nereden nereye gidiyor? Önce büyük resim, sonra dört akışın adım adım şeması, en sonda her sınıfın ve metodun ne işe yaradığı.</p>
+    <p class="lede">Önce sade özet: şube benzetmesiyle kim ne yapıyor. Ayrıntıya inmek istediğinde aşağıda her akışın sınıf ve metot düzeyinde şeması ve tüm sınıfların kataloğu var.</p>
     <div class="legend"><span class="tag ob">Onboarding</span><span class="tag cu">Customer</span><span class="tag co">Compliance</span><span class="tag inf">Altyapı</span></div>
   </header>
 
   <nav class="toc" aria-label="Bölümler">
     <ul>
+      <li><a href="#sade">Sade özet</a></li>
       <li><a href="#buyuk-resim">Büyük resim</a></li>
       <li><a href="#acilis">Açılış</a></li>
       <li><a href="#akis-basvuru">Başvuru</a></li>
+      <li><a href="#akis-gorevli">Görevli</a></li>
       <li><a href="#akis-kyc">KYC</a></li>
       <li><a href="#akis-musteri">Müşteri kaydı</a></li>
       <li><a href="#akis-360">Müşteri 360</a></li>
@@ -124,6 +126,40 @@ html{scroll-behavior:smooth}
       <li><a href="#veri">Veri</a></li>
     </ul>
   </nav>
+
+  <!-- SADE ÖZET -->
+  <section id="sade">
+    <div class="sec-head">
+      <div class="eyebrow">Önce bunu oku</div>
+      <h2>Sade özet</h2>
+      <p class="muted">Bir banka şubesi düşün. Üç masa, her masanın kendi dolabı. Kimse başka masanın dolabını açamaz; bilgi gerekirse sorar.</p>
+    </div>
+    <div class="two">
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>Şubede</th><th>Kodda</th></tr></thead>
+          <tbody>
+            <tr><td>Başvuru masası</td><td><span class="tag ob">Onboarding</span></td></tr>
+            <tr><td>Müşteri masası</td><td><span class="tag cu">Customer</span></td></tr>
+            <tr><td>Kontrol odası (kimlik kontrolü)</td><td><span class="tag co">Compliance</span></td></tr>
+            <tr><td>Masanın dosya dolabı</td><td>Kendi veritabanı</td></tr>
+            <tr><td>Telefonla sormak, cevabı beklemek</td><td>HTTP</td></tr>
+            <tr><td>Not kutusuna not bırakmak, beklememek</td><td>RabbitMQ</td></tr>
+            <tr><td>Dolaptaki "giden kutusu" çekmecesi</td><td>outbox_messages tablosu</td></tr>
+            <tr><td>Çekmecedeki notları kutuya taşıyan görevli</td><td>OutboxRelay</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div style="display:grid;gap:10px;align-content:start;min-width:0">
+        <p><b>1. Başvuru.</b> Başvuru masası formu kontrol eder, başvuruyu ve "bu kişiyi kontrol et" notunu <b>aynı anda</b> dolaba koyar, müşteriye hemen "alındı" der.</p>
+        <p><b>2. Görevli.</b> Her saniye çekmeceye bakar, gönderilmemiş notları not kutusuna taşır. Kutu bozuksa not çekmecede bekler.</p>
+        <p><b>3. Kontrol.</b> Kontrol odası notu alır, kimliği kontrol eder (2-3 sn), bitince "tamam" der. Bitirmeden düşerse not kutuya geri döner.</p>
+        <p><b>4. Müşteri kaydı.</b> Müşteri masası formu kontrol eder ve dolaba koyar; aynı TCKN varsa "zaten kayıtlı" der.</p>
+        <p><b>5. Müşteri 360.</b> Müşteri masası kendi dolabından müşteriyi bulur, başvuru masasını <b>arar</b>. Cevap 3 sn içinde gelmezse "başvurular şu an görünmüyor" der, ekran çökmez.</p>
+      </div>
+    </div>
+    <div class="note"><b>Kim geliyor?</b> Şimdilik masalara doğrudan sen gidiyorsun (PowerShell, <code>.http</code>). İleride müşteri mobil uygulamadan mobil resepsiyona (Mobile BFF), personel şube ekranından şube resepsiyonuna (Branch BFF) gelecek. Kontrol odasının istemcisi yok; tamamen içeride işliyor.</div>
+  </section>
 
   <!-- BÜYÜK RESİM -->
   <section id="buyuk-resim">
@@ -142,10 +178,11 @@ flowchart LR
     OB_EP[ApplicationEndpoints]
     OB_VAL[ApplicationValidator<br/>NationalIdValidator]
     OB_ST[EfApplicationStore]
+    OB_REL[OutboxRelay<br/>arka plan görevlisi]
     OB_PUB[RabbitMqPublisher]
     OB_EP --> OB_VAL
     OB_EP --> OB_ST
-    OB_EP --> OB_PUB
+    OB_REL --> OB_PUB
   end
 
   subgraph CUS[Customer.Api :5102]
@@ -170,7 +207,8 @@ flowchart LR
 
   SEN -->|HTTP| OB_EP
   SEN -->|HTTP| CU_EP
-  OB_ST -->|EF Core / SQL| PG_OB
+  OB_ST -->|"başvuru + not, tek transaction"| PG_OB
+  PG_OB -.->|"her saniye: bekleyen notlar"| OB_REL
   CU_ST -->|EF Core / SQL| PG_CU
   CU_CL ==>|"HTTP POST /applications/search"| OB_EP
   OB_PUB -.->|"kyc.check.v1 (asenkron)"| RMQ
@@ -180,7 +218,7 @@ flowchart LR
   classDef cu fill:#e8ecf4,stroke:#4a5b78,color:#14211f;
   classDef co fill:#fbefd9,stroke:#9a5b00,color:#14211f;
   classDef inf fill:#eef2f1,stroke:#5b6b68,color:#14211f;
-  class OB_EP,OB_VAL,OB_ST,OB_PUB ob;
+  class OB_EP,OB_VAL,OB_ST,OB_REL,OB_PUB ob;
   class CU_EP,CU_ST,CU_CL cu;
   class CO_CON,CO_VER co;
   class PG_OB,PG_CU,RMQ,SEN inf;
@@ -222,6 +260,7 @@ flowchart LR
           <tr><td><span class="tag ob">Onboarding</span></td><td><code>AddDbContext&lt;OnboardingDbContext&gt;</code></td><td>Scoped</td><td>Her HTTP isteği kendi DbContext'ini alır; DbContext thread güvenli değil ve değişiklikleri hafızasında tutar</td></tr>
           <tr><td><span class="tag ob">Onboarding</span></td><td><code>IApplicationStore → EfApplicationStore</code></td><td>Scoped</td><td>DbContext ile aynı ömür; veri nesnede değil veritabanında</td></tr>
           <tr><td><span class="tag ob">Onboarding</span></td><td><code>RabbitMqPublisher</code></td><td>Singleton</td><td>İçindeki RabbitMQ bağlantısı pahalı; uygulama boyunca tek bağlantı</td></tr>
+          <tr><td><span class="tag ob">Onboarding</span></td><td><code>AddHostedService&lt;OutboxRelay&gt;</code></td><td>Host ömrü</td><td>Arka plan görevlisi; her tur için kendi scope'unu ve DbContext'ini açar</td></tr>
           <tr><td><span class="tag ob">Onboarding</span></td><td><code>AddHealthChecks().AddDbContextCheck</code></td><td>—</td><td><code>/health/ready</code> veritabanına bakar, <code>/health/live</code> hiçbir şeye</td></tr>
           <tr><td><span class="tag cu">Customer</span></td><td><code>AddDbContext&lt;CustomerDbContext&gt;</code>, <code>ICustomerStore → EfCustomerStore</code></td><td>Scoped</td><td>Onboarding ile aynı gerekçe</td></tr>
           <tr><td><span class="tag cu">Customer</span></td><td><code>AddHttpClient&lt;OnboardingClient&gt;().AddOnboardingResilience()</code></td><td>Transient (fabrikadan)</td><td>HttpClient'ı IHttpClientFactory üretir ve bağlantı havuzunu yönetir; dayanıklılık hattı her çağrıyı sarar</td></tr>
@@ -238,7 +277,7 @@ flowchart LR
     <div class="sec-head">
       <div class="eyebrow">POST /api/v1/applications · Onboarding</div>
       <h2>Akış 1: Başvuru oluşturma</h2>
-      <p class="muted">Müşteri başvuru formunu gönderiyor. Onboarding doğrular, kaydeder, Compliance'a KYC komutu bırakır ve hemen cevap döner.</p>
+      <p class="muted">Müşteri başvuru formunu gönderiyor. Onboarding doğrular, başvuruyu ve KYC notunu birlikte kaydeder, hemen cevap döner. Notu RabbitMQ'ya görevli taşıyacak (Akış 1b).</p>
     </div>
     <div class="diagram">
 <pre class="mermaid">
@@ -250,10 +289,8 @@ sequenceDiagram
   participant T as NationalIdValidator
   participant ST as EfApplicationStore
   participant DB as OnboardingDbContext / PostgreSQL
-  participant P as RabbitMqPublisher
-  participant MQ as RabbitMQ
   S->>EP: POST /api/v1/applications (JSON)
-  Note over EP: ASP.NET Core JSON gövdeyi CreateApplicationRequest'e çevirir, store ve publisher'ı DI'dan verir
+  Note over EP: ASP.NET Core JSON gövdeyi CreateApplicationRequest'e çevirir, store'u DI'dan verir
   EP->>V: Validate(request)
   V->>T: IsValid(nationalId)
   T-->>V: true / false
@@ -261,29 +298,76 @@ sequenceDiagram
   alt hata var
     EP-->>S: 400 ValidationProblem (alan bazlı errors)
   end
-  Note over EP: new OnboardingApplication(Guid.NewGuid, kırpılmış alanlar, Status Submitted, UtcNow)
-  EP->>ST: AddAsync(application)
-  ST->>DB: Applications.Add + SaveChangesAsync
-  DB-->>ST: INSERT tamam (parametreli SQL)
-  EP->>EP: LogInformation (yalnız ApplicationId ve Channel)
-  EP->>P: PublishAsync(exchange, kyc.check, kyc.check.v1, KycCheckRequested)
-  P->>P: GetChannelAsync (gerekirse bağlantı + confirm kanalı aç)
-  P->>MQ: BasicPublishAsync (kalıcı, mandatory)
-  MQ-->>P: confirm (aldım, diske yazdım)
+  Note over EP: new OnboardingApplication(...) ve OutboxMessage.Create(kyc.check.v1, KycCheckRequested)
+  EP->>ST: AddAsync(application, [kycCommand])
+  ST->>DB: Applications.Add + OutboxMessages.AddRange + SaveChangesAsync
+  Note over DB: TEK transaction: INSERT applications + INSERT outbox_messages, ya ikisi ya hiçbiri
+  DB-->>ST: tamam
+  EP->>EP: LogInformation (ApplicationId, Channel, OutboxMessageId)
   EP-->>S: 201 Created + Location + ApplicationResponse (TCKN maskeli)
+  Note over S,DB: RabbitMQ'ya bu istek içinde HİÇ gidilmedi, not çekmecede bekliyor
 </pre>
     </div>
     <div class="table-scroll">
       <table>
         <thead><tr><th>#</th><th>Kim</th><th>Ne yapıyor, neden</th></tr></thead>
         <tbody>
-          <tr><td class="n">1</td><td class="who"><code>CreateApplication</code></td><td>Endpoint metodu. Parametreleri kendisi oluşturmaz: gövde JSON'dan, <code>IApplicationStore</code> ve <code>RabbitMqPublisher</code> DI'dan, <code>CancellationToken</code> istekten gelir.</td></tr>
+          <tr><td class="n">1</td><td class="who"><code>CreateApplication</code></td><td>Endpoint metodu. Parametreleri kendisi oluşturmaz: gövde JSON'dan, <code>IApplicationStore</code> DI'dan, <code>CancellationToken</code> istekten gelir. 1.2'den beri RabbitMQ'yu hiç çağırmıyor.</td></tr>
           <tr><td class="n">2-5</td><td class="who"><code>ApplicationValidator.Validate</code></td><td>Allowlist doğrulama: ad/soyad 2-50 harf, TCKN kontrol haneleri (<code>NationalIdValidator.IsValid</code>), e-posta, <code>5</code> ile başlayan 10 haneli telefon, kanal <code>MOBILE</code>/<code>BRANCH</code>. Tüm hataları birden toplar.</td></tr>
           <tr><td class="n">6</td><td class="who"><code>Results.ValidationProblem</code></td><td>Hata varsa 400 ve <code>errors</code> alanı; veritabanına hiç gidilmez.</td></tr>
-          <tr><td class="n">7-9</td><td class="who"><code>EfApplicationStore.AddAsync</code></td><td>Yeni <code>OnboardingApplication</code> kaydı DbContext'e eklenir, <code>SaveChangesAsync</code> tek transaction'da <code>INSERT</code> yapar. Değerler parametre olarak gider (SQL injection yok).</td></tr>
-          <tr><td class="n">10</td><td class="who"><code>LogInformation</code></td><td>Structured log; kişisel veri yok.</td></tr>
-          <tr><td class="n">11-14</td><td class="who"><code>RabbitMqPublisher.PublishAsync</code></td><td>Komutu JSON'a çevirir, başlıklara <code>MessageId</code>, <code>Type</code>, kalıcılık koyar; kilit (SemaphoreSlim) içinde kanalı alır ve yayınlar. RabbitMQ onay vermeden dönmez. <b>Dual write:</b> RabbitMQ kapalıysa burada hata çıkar ama 8. adımdaki kayıt çoktan yapılmıştır (1.2'de outbox).</td></tr>
-          <tr><td class="n">15</td><td class="who"><code>Results.CreatedAtRoute</code></td><td>201 + <code>Location: /api/v1/applications/{id}</code>. Gövdeyi <code>ApplicationResponse.From</code> üretir: TCKN <code>NationalIdValidator.Mask</code> ile maskeli, e-posta ve telefon yok.</td></tr>
+          <tr><td class="n">7</td><td class="who"><code>OutboxMessage.Create</code></td><td>KYC komutunu (<code>KycCheckRequested</code>) JSON'a çevirip "giden kutusu" notu hazırlar: tip, exchange, routing key, gövde, zaman. Henüz hiçbir yere gönderilmez.</td></tr>
+          <tr><td class="n">7-10</td><td class="who"><code>EfApplicationStore.AddAsync</code></td><td>Başvuruyu ve notu DbContext'e ekler; tek <code>SaveChangesAsync</code> iki <code>INSERT</code>'i tek transaction'da yapar. Biri başarısız olursa ikisi de geri alınır. 1.1'deki dual write böyle kapandı.</td></tr>
+          <tr><td class="n">11</td><td class="who"><code>LogInformation</code></td><td>Structured log; kişisel veri yok, not kimliği var (izini sürmek için).</td></tr>
+          <tr><td class="n">12</td><td class="who"><code>Results.CreatedAtRoute</code></td><td>201 + <code>Location</code>. Gövdeyi <code>ApplicationResponse.From</code> üretir: TCKN maskeli, e-posta ve telefon yok. RabbitMQ kapalı olsa da cevap aynı.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- AKIŞ GÖREVLİ -->
+  <section id="akis-gorevli">
+    <div class="sec-head">
+      <div class="eyebrow">OutboxRelay · Onboarding içinde, arka planda</div>
+      <h2>Akış 1b: Görevli notları taşıyor</h2>
+      <p class="muted">HTTP isteklerinden bağımsız, her saniye bir tur.</p>
+    </div>
+    <div class="diagram">
+<pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant R as OutboxRelay
+  participant DB as OnboardingDbContext / PostgreSQL
+  participant P as RabbitMqPublisher
+  participant MQ as RabbitMQ
+  loop her saniye (PeriodicTimer)
+    R->>R: CreateAsyncScope, bu tura özel DbContext
+    R->>DB: BeginTransactionAsync
+    R->>DB: SELECT bekleyen notlar ORDER BY occurred_at LIMIT 20 FOR UPDATE SKIP LOCKED
+    DB-->>R: notlar (başka görevlinin kilitledikleri atlanır)
+    loop her not
+      R->>P: PublishRawAsync(exchange, routingKey, type, notId, payload)
+      P->>MQ: BasicPublishAsync (kalıcı, mandatory)
+      alt RabbitMQ onayladı
+        MQ-->>P: confirm
+        R->>R: MarkSent (sent_at = şimdi)
+      else RabbitMQ yok veya hata
+        R->>R: MarkFailed(hata türü), bu turda dur
+      end
+    end
+    R->>DB: SaveChangesAsync + CommitAsync (işaretler yazılır, kilitler bırakılır)
+  end
+</pre>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>#</th><th>Kim</th><th>Ne yapıyor, neden</th></tr></thead>
+        <tbody>
+          <tr><td class="n">1</td><td class="who"><code>ExecuteAsync</code></td><td>Uygulama açılınca başlar; <code>PeriodicTimer</code> ile her saniye <code>RelayBatchAsync</code>'i çağırır. Bir turda beklenmeyen hata olursa görevli durmaz, loglar ve sonraki turda dener.</td></tr>
+          <tr><td class="n">1-4</td><td class="who"><code>RelayBatchAsync</code></td><td>Her tur kendi scope'unu açar (BackgroundService uzun yaşar, DbContext Scoped). Transaction içinde en eski 20 bekleyen notu kilitleyerek alır.</td></tr>
+          <tr><td class="n">3</td><td class="who"><code>FOR UPDATE SKIP LOCKED</code></td><td>Birden çok Onboarding kopyası varsa görevliler aynı notu almaz. Denemede iki görevli 40 notu 20/20 paylaştı.</td></tr>
+          <tr><td class="n">5-7</td><td class="who"><code>PublishRawAsync</code></td><td>Hazır JSON metnini gönderir; <code>MessageId</code> = not kimliği. RabbitMQ onay vermeden dönmez.</td></tr>
+          <tr><td class="n">8-9</td><td class="who"><code>MarkSent</code> / <code>MarkFailed</code></td><td>Başarıda <code>sent_at</code> dolar. Hatada deneme sayısı artar, hata türü yazılır ve o tur biter (sıra korunur, RabbitMQ yokken diğer notlar boşuna denenmez).</td></tr>
+          <tr><td class="n">10</td><td class="who"><code>CommitAsync</code></td><td>İşaretler kalıcı olur. Gönderim ile commit arasında çökme olursa not tekrar gider: <b>en az bir kez</b>. Tekrarı alıcı çözecek (1.3).</td></tr>
         </tbody>
       </table>
     </div>
@@ -294,7 +378,7 @@ sequenceDiagram
     <div class="sec-head">
       <div class="eyebrow">compliance.kyc-check kuyruğu · Compliance</div>
       <h2>Akış 2: KYC komutunun işlenmesi</h2>
-      <p class="muted">Akış 1'den bağımsız zamanda çalışır. Compliance kapalıysa mesaj kuyrukta bekler.</p>
+      <p class="muted">Akış 1 ve 1b'den bağımsız zamanda çalışır. Compliance kapalıysa mesaj kuyrukta bekler.</p>
     </div>
     <div class="diagram">
 <pre class="mermaid">
@@ -462,7 +546,7 @@ sequenceDiagram
             <p>HTTP uçları. Statik sınıf; her uç bir metot.</p>
             <dl class="methods">
               <dt>MapApplicationEndpoints</dt><dd><code>/api/v1/applications</code> grubunu ve üç ucu kaydeder. Program.cs'ten çağrılan extension metot.</dd>
-              <dt>CreateApplication</dt><dd><code>POST /</code>. Doğrula → modeli oluştur → kaydet → logla → KYC komutunu yayınla → 201. (Akış 1)</dd>
+              <dt>CreateApplication</dt><dd><code>POST /</code>. Doğrula → başvuruyu ve KYC notunu hazırla → ikisini birlikte kaydet → logla → 201. (Akış 1)</dd>
               <dt>GetApplication</dt><dd><code>GET /{id:guid}</code>. Depodan bulur; yoksa 404 Problem Details.</dd>
               <dt>SearchApplications</dt><dd><code>POST /search</code>. Gövdedeki TCKN'yi doğrular, en fazla 50 başvuruyu en yeniden eskiye döner. Customer çağırıyor.</dd>
             </dl>
@@ -497,7 +581,7 @@ sequenceDiagram
           <div class="cls ob">
             <div class="cls-head"><h4>IApplicationStore · EfApplicationStore</h4><span class="path">Applications/ApplicationStore.cs</span></div>
             <dl class="methods">
-              <dt>AddAsync</dt><dd><code>Add</code> + <code>SaveChangesAsync</code> → <code>INSERT</code>.</dd>
+              <dt>AddAsync</dt><dd>Başvuru + giden kutusu notlarını ekler, tek <code>SaveChangesAsync</code> → iki <code>INSERT</code>, tek transaction.</dd>
               <dt>FindAsync</dt><dd><code>AsNoTracking</code> + <code>FirstOrDefaultAsync</code> → <code>SELECT … WHERE id = @p</code>.</dd>
               <dt>FindByNationalIdAsync</dt><dd>TCKN'ye göre, yeniden eskiye, <code>Take(limit)</code>. İndeks kullanır.</dd>
             </dl>
@@ -505,7 +589,7 @@ sequenceDiagram
           <div class="cls ob">
             <div class="cls-head"><h4>OnboardingDbContext · OnboardingDbContextFactory</h4><span class="path">Persistence/</span></div>
             <dl class="methods">
-              <dt>OnModelCreating</dt><dd>Tablo <code>applications</code>, sütun adları, uzunluklar, <code>char(11)</code> TCKN, <code>ix_applications_national_id</code> indeksi.</dd>
+              <dt>OnModelCreating</dt><dd>Tablo <code>applications</code> (sütunlar, <code>char(11)</code> TCKN, <code>ix_applications_national_id</code>) ve <code>outbox_messages</code> (<code>jsonb</code> gövde, yalnız bekleyenleri kapsayan kısmi indeks).</dd>
               <dt>CreateDbContext</dt><dd>Fabrika: <code>dotnet ef</code> ve migration bundle'ın uygulama çalışmadan DbContext oluşturması. Bağlantı ortam değişkeninden.</dd>
             </dl>
           </div>
@@ -514,10 +598,27 @@ sequenceDiagram
             <p>Compliance'a giden komut: başvuru kimliği, TCKN, ad, soyad, zaman. Sabitler: <code>MessageType = kyc.check.v1</code>, <code>Exchange = ygzbank.compliance</code>, <code>RoutingKey = kyc.check</code>.</p>
           </div>
           <div class="cls ob">
+            <div class="cls-head"><h4>OutboxMessage</h4><span class="path">Messaging/OutboxMessage.cs</span></div>
+            <p>Giden kutusundaki bir not. Record değil class: gönderim sırasında durumu değişiyor.</p>
+            <dl class="methods">
+              <dt>Create&lt;T&gt;</dt><dd>Yeni not: kimlik, tip, exchange, routing key, JSON gövde, zaman.</dd>
+              <dt>MarkSent</dt><dd><code>sent_at</code>'i doldurur, denemeyi artırır, hatayı temizler.</dd>
+              <dt>MarkFailed</dt><dd>Denemeyi artırır, hata türünü yazar (kişisel veri değil).</dd>
+            </dl>
+          </div>
+          <div class="cls ob">
+            <div class="cls-head"><h4>OutboxRelay</h4><span class="path">Messaging/OutboxRelay.cs</span></div>
+            <p>Arka plan görevlisi (BackgroundService). (Akış 1b)</p>
+            <dl class="methods">
+              <dt>ExecuteAsync</dt><dd>Her saniye bir tur; hatada durmaz.</dd>
+              <dt>RelayBatchAsync</dt><dd>Kendi scope'u ve transaction'ı ile en eski 20 bekleyen notu <code>FOR UPDATE SKIP LOCKED</code> alır, gönderir, işaretler, commit eder.</dd>
+            </dl>
+          </div>
+          <div class="cls ob">
             <div class="cls-head"><h4>RabbitMqPublisher</h4><span class="path">Messaging/RabbitMqPublisher.cs</span></div>
             <dl class="methods">
-              <dt>PublishAsync&lt;T&gt;</dt><dd>JSON'a çevirir, başlıkları (MessageId, Type, Persistent) koyar, kilit içinde yayınlar, RabbitMQ onayını bekler.</dd>
-              <dt>GetChannelAsync</dt><dd>Bağlantı ya da kanal yoksa/kopmuşsa açar. İlk mesajda çalışır (lazy).</dd>
+              <dt>PublishRawAsync</dt><dd>Hazır JSON metnini başlıklarla (MessageId = not kimliği, Type, Persistent) kilit içinde yayınlar, RabbitMQ onayını bekler. Tek çağıranı OutboxRelay.</dd>
+              <dt>GetChannelAsync</dt><dd>Bağlantı ya da kanal yoksa/kopmuşsa açar (lazy).</dd>
               <dt>DisposeAsync</dt><dd>Kapanışta kanalı ve bağlantıyı düzgün kapatır.</dd>
             </dl>
           </div>
@@ -634,8 +735,9 @@ sequenceDiagram
         <thead><tr><th>Yer</th><th>İçerik</th><th>Kim yazar</th><th>Kim okur</th></tr></thead>
         <tbody>
           <tr><td class="mono">onboarding.applications</td><td>id, first_name, last_name, national_id, email, phone, channel, status, created_at · indeks: national_id</td><td>Onboarding</td><td>Onboarding (Customer yalnız HTTP ile dolaylı)</td></tr>
+          <tr><td class="mono">onboarding.outbox_messages</td><td>id, type, exchange, routing_key, payload (jsonb), occurred_at, sent_at, attempts, last_error · kısmi indeks: sent_at IS NULL</td><td>Onboarding (başvuruyla aynı transaction)</td><td>OutboxRelay</td></tr>
           <tr><td class="mono">customer.customers</td><td>id, national_id (benzersiz), first_name, last_name, created_at</td><td>Customer</td><td>Customer</td></tr>
-          <tr><td class="mono">compliance.kyc-check</td><td><code>kyc.check.v1</code> mesajları: applicationId, nationalId, firstName, lastName, requestedAt</td><td>Onboarding (yalnız yazma yetkisi)</td><td>Compliance (yalnız okuma yetkisi)</td></tr>
+          <tr><td class="mono">compliance.kyc-check</td><td><code>kyc.check.v1</code> mesajları: applicationId, nationalId, firstName, lastName, requestedAt</td><td>OutboxRelay (onboarding_app, yalnız yazma yetkisi)</td><td>Compliance (yalnız okuma yetkisi)</td></tr>
           <tr><td class="mono">__EFMigrationsHistory</td><td>Her veritabanında uygulanmış migration listesi</td><td>Migrator işleri</td><td>Migrator işleri</td></tr>
         </tbody>
       </table>
@@ -643,5 +745,5 @@ sequenceDiagram
     <p class="muted" style="font-size:.93rem">KYC sonucu şu an hiçbir yere yazılmıyor, yalnız Compliance'ın logunda. Sonucu Onboarding'e geri bildirmek ve başvuru durumunu güncellemek 1.3'ün konusu.</p>
   </section>
 
-  <footer>Kaynak: YgzBank deposu, commit 9ecb7c5 itibarıyla. Kod değiştikçe bu sayfa da güncellenir; çelişki olursa koddaki yorumlar geçerli.</footer>
+  <footer>Kaynak: YgzBank deposu, Adım 1.2 itibarıyla. Kod değiştikçe bu sayfa da güncellenir; çelişki olursa koddaki yorumlar geçerli.</footer>
 </div>

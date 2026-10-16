@@ -658,6 +658,105 @@ docker compose start rabbitmq
 5. Neden servis kullanıcılarına kuyruk oluşturma yetkisi vermedik?
 6. RabbitMQ kapalıyken müşteri `500` aldı ama başvuru kaydedildi. Bu neden tehlikeli? Sırayı tersine çevirmek neden çözmüyor?
 
-### Sıradaki adım (1.2)
+---
 
-**Transactional outbox:** Başvuru ve "gönderilecek mesaj" aynı veritabanı işleminde kaydedilecek. Ayrı bir arka plan işi giden kutusunu okuyup RabbitMQ'ya taşıyacak. RabbitMQ kapalıyken de başvuru `201` alacak, mesaj RabbitMQ geri gelince gidecek. Geçen sürümde saga ile aynı anda gelip kafa karıştıran outbox'ı bu kez tek başına, elle yazacağız.
+## Sade resim (şube benzetmesi)
+
+Bundan sonraki her adım bu benzetmeyle başlıyor; teknik ayrıntı arkasından geliyor.
+
+| Şubede | Kodda |
+|---|---|
+| Başvuru masası | Onboarding servisi |
+| Müşteri masası | Customer servisi |
+| Kontrol odası | Compliance servisi (KYC) |
+| Masanın kendi dosya dolabı | Servisin kendi veritabanı |
+| Telefonla sormak (cevabı bekler) | HTTP çağrısı |
+| Not kutusuna not bırakmak (beklemez) | RabbitMQ'ya mesaj |
+| Resepsiyon (ileride) | BFF |
+
+İstemciler: şimdilik masalara doğrudan **sen** gidiyorsun (PowerShell, `.http`). İleride müşteri **mobil uygulamadan** mobil resepsiyona, personel **şube ekranından** şube resepsiyonuna gelecek. KYC'nin istemcisi yok; tamamen içeride işleyen bir süreç.
+
+---
+
+## Aşama 1 · Adım 1.2: Transactional outbox
+
+### Sade hâli
+
+1.1'de başvuru masası iki ayrı iş yapıyordu: başvuruyu **dolaba** koyuyor, sonra kontrol odası için **not kutusuna** not bırakıyordu. Not kutusu bozukken başvuru dolaba giriyor ama not kayboluyordu.
+
+Şimdi masa notu not kutusuna götürmüyor. Notu, başvuruyla **aynı anda, kendi dolabındaki "giden kutusu" çekmecesine** koyuyor. Ya ikisi birden dolaba girer ya hiçbiri. Ayrı bir **görevli** her saniye çekmeceye bakıyor ve gönderilmemiş notları not kutusuna taşıyor. Not kutusu bozuksa not çekmecede bekliyor.
+
+```
+Müşteri → Başvuru masası: [başvuru + not] → dolap (tek seferde)
+                                              ↓ her saniye
+                                          Görevli → not kutusu → Kontrol odası
+```
+
+### Ne yaptık
+
+| Dosya | Görevi |
+|---|---|
+| `Messaging/OutboxMessage.cs` | Giden kutusundaki bir not: tip, nereye gideceği, JSON gövde, ne zaman yazıldı/gönderildi, deneme sayısı |
+| `Persistence/OnboardingDbContext.cs` | `outbox_messages` tablosu, `jsonb` gövde, yalnız bekleyenleri kapsayan kısmi indeks |
+| `Persistence/Migrations/…_AddOutbox` | Tabloyu kuran üçüncü migration |
+| `Applications/ApplicationStore.cs` | `AddAsync` artık başvuru + notları tek `SaveChangesAsync`'te yazıyor |
+| `Applications/ApplicationEndpoints.cs` | `CreateApplication` RabbitMQ'yu hiç çağırmıyor; notu hazırlayıp başvuruyla kaydediyor |
+| `Messaging/OutboxRelay.cs` | Görevli: her saniye bekleyen notları alıp RabbitMQ'ya taşıyor |
+| `Messaging/RabbitMqPublisher.cs` | `PublishRawAsync`: hazır JSON metnini gönderiyor; tek çağıranı artık görevli |
+
+### Denemede ne gördük
+
+| Senaryo | 1.1 | 1.2 |
+|---|---|---|
+| Normal | Başvuru `201`, mesaj hemen | Başvuru `201`, not ~1 sn içinde taşındı |
+| **RabbitMQ kapalı** | Müşteri `500`, başvuru kaydedildi, **not kayboldu** | Müşteri **`201`** (8-89 ms), not çekmecede bekledi; RabbitMQ gelince 6 sn içinde taşındı, 3 KYC de tamamlandı |
+| İki Onboarding kopyası, aynı anda 40 başvuru | — | Görevliler işi 20/20 böldü; 40 başvurunun her biri Compliance'ta **tam bir kez** işlendi |
+
+### Kavramlar
+
+**Neden tek transaction?** Bir veritabanı transaction'ı "ya hep ya hiç" demektir. Başvuru ve not **aynı veritabanında** olduğu için tek bir transaction'a sığıyor. 1.1'de ise biri PostgreSQL'e, öteki RabbitMQ'ya gidiyordu; iki farklı sistemi tek bir "ya hep ya hiç" altında birleştirmenin pratik bir yolu yok. Outbox'ın bütün fikri, ikinci yazmayı da **aynı veritabanına** çekmek.
+
+**Görevli neden ayrı?** Endpoint müşteriye hemen cevap dönmeli; RabbitMQ'yu beklememeli. Görevli (`BackgroundService`) HTTP isteklerinden bağımsız döner. RabbitMQ bozuksa yalnız görevli bekler; müşteri hiçbir şey hissetmez.
+
+**`FOR UPDATE SKIP LOCKED`.** Onboarding'den birden çok kopya çalışırsa her kopyanın kendi görevlisi olur. Görevli bekleyen notları okurken onları **kilitler** (`FOR UPDATE`); başka bir görevli kilitli notları **beklemeden atlar** (`SKIP LOCKED`) ve başka notları alır. Denemede iki görevli 40 notu 20/20 paylaştı, hiçbiri iki kez gönderilmedi.
+
+**En az bir kez gönderim (hâlâ geçerli).** Görevli önce notu RabbitMQ'ya gönderir, **sonra** "gönderildi" diye işaretler. İkisinin arasında çökerse not tekrar gönderilir. Outbox **kaybolmayı** çözer, **tekrarı** çözmez. Not kimliği her gönderimde aynı (`MessageId`), bu yüzden alıcı tekrarı fark edebilir. Bunu Compliance'ta 1.3'te çözeceğiz (idempotent alıcı).
+
+**Sıra.** Görevli notları yazılma sırasıyla alıyor ve bir not başarısız olursa o turda sonrakileri denemiyor. Böylece eski bir not gitmeden yenisi gitmiyor. (İki görevli varken sıra **genel olarak** garanti değil; her biri kendi aldığı grubu sırayla gönderiyor.)
+
+**Kısmi indeks.** Tablo zamanla gönderilmiş notlarla dolacak. Görevli her saniye "gönderilmemiş notlar" diye sorduğu için indeks yalnız `sent_at IS NULL` satırları kapsıyor: küçük ve hızlı kalıyor. Gönderilmiş notları temizleme (ör. 7 günden eskileri silmek) ileride ayrı bir iş olacak.
+
+**Bedeli: biraz gecikme.** Not artık hemen değil, görevlinin bir sonraki turunda (en fazla ~1 sn sonra) gidiyor. Aralığı kısaltmak gecikmeyi azaltır ama veritabanına daha sık sorgu atar.
+
+### Dene
+
+```powershell
+docker compose up -d --build onboarding
+
+# Bir başvuru gönder ve giden kutusuna bak
+$json = '{"firstName":"Ayşe","lastName":"Yılmaz","nationalId":"10000000146","email":"ayse@ornek.com","phone":"5321234567","channel":"MOBILE"}'
+$b = Invoke-RestMethod -Method Post http://127.0.0.1:5101/api/v1/applications -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json))
+docker compose exec postgres psql -U ygzbank_admin -d onboarding -c "SELECT type, occurred_at, sent_at, attempts, last_error FROM outbox_messages ORDER BY occurred_at DESC LIMIT 5;"
+
+# RabbitMQ'yu durdur, başvuru gönder: 201 alırsın, not sent_at boş bekler
+docker compose stop rabbitmq
+Invoke-RestMethod -Method Post http://127.0.0.1:5101/api/v1/applications -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json))
+docker compose exec postgres psql -U ygzbank_admin -d onboarding -c "SELECT type, sent_at, attempts, last_error FROM outbox_messages WHERE sent_at IS NULL;"
+docker compose logs onboarding --tail 5
+
+# RabbitMQ'yu aç, birkaç saniye sonra tekrar bak: sent_at dolmuş olmalı
+docker compose start rabbitmq
+docker compose logs compliance --tail 5
+```
+
+### Kendi cümlelerinle anlat
+
+1. 1.1'deki dual write sorunu outbox ile neden ortadan kalktı?
+2. Görevli notu RabbitMQ'ya gönderdikten sonra, "gönderildi" diye işaretleyemeden çökerse ne olur? Bu sorunu kim çözmeli?
+3. `SKIP LOCKED` olmasaydı, iki Onboarding kopyası çalışırken ne olabilirdi?
+4. Outbox'ın bedeli ne? Neyi kazandık, neyi verdik?
+5. Kısmi indeks (`WHERE sent_at IS NULL`) neden normal indeksten daha uygun?
+
+### Sıradaki adım (1.3)
+
+KYC sonucunun Onboarding'e geri dönmesi: Compliance sonucu (Passed/Rejected) bir **sonuç mesajıyla** geri bildirecek, Onboarding başvurunun durumunu güncelleyecek. Aynı mesaj iki kez gelirse durumun bozulmaması (idempotent alıcı), sürekli başarısız olan mesajlar için yeniden deneme ve **dead-letter** kuyruğu.

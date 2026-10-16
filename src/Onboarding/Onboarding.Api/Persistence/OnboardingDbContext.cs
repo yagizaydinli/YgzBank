@@ -2,6 +2,8 @@
 using Microsoft.EntityFrameworkCore;
 // Başvuru modeli bu namespace'te.
 using YgzBank.Onboarding.Api.Applications;
+// Giden kutusu modeli (OutboxMessage) bu namespace'te.
+using YgzBank.Onboarding.Api.Messaging;
 
 namespace YgzBank.Onboarding.Api.Persistence;
 
@@ -25,6 +27,9 @@ public sealed class OnboardingDbContext(DbContextOptions<OnboardingDbContext> op
     // başlar: db.Applications.Where(...). "=> Set<...>()" her erişimde EF'ten
     // ilgili seti ister; ayrı bir alan tutmaya gerek kalmaz.
     public DbSet<OnboardingApplication> Applications => Set<OnboardingApplication>();
+
+    // Giden kutusu (1.2): gönderilmeyi bekleyen ve gönderilmiş notlar.
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     // Modelin (tablo ve sütunların) ayrıntılı tarifi. EF bu metodu bir kez,
     // ilk kullanımda çalıştırır.
@@ -66,6 +71,34 @@ public sealed class OnboardingDbContext(DbContextOptions<OnboardingDbContext> op
             // sona okumadan cevaplar. Bedeli: her INSERT'te indeks de güncellenir.
             // Benzersiz (unique) DEĞİL: aynı kişinin birden çok başvurusu olabilir.
             entity.HasIndex(a => a.NationalId).HasDatabaseName("ix_applications_national_id");
+        });
+
+        // Giden kutusu tablosu (1.2).
+        modelBuilder.Entity<OutboxMessage>(entity =>
+        {
+            entity.ToTable("outbox_messages");
+            entity.HasKey(m => m.Id);
+            entity.Property(m => m.Id).HasColumnName("id").ValueGeneratedNever();
+            entity.Property(m => m.Type).HasColumnName("type").HasMaxLength(100).IsRequired();
+            entity.Property(m => m.Exchange).HasColumnName("exchange").HasMaxLength(100).IsRequired();
+            entity.Property(m => m.RoutingKey).HasColumnName("routing_key").HasMaxLength(100).IsRequired();
+
+            // jsonb: PostgreSQL'in JSON sütun türü. Geçerli JSON olmayan bir şey
+            // yazılmaya çalışılırsa veritabanı reddeder; ayrıca içinde sorgu yapılabilir.
+            entity.Property(m => m.Payload).HasColumnName("payload").HasColumnType("jsonb").IsRequired();
+
+            entity.Property(m => m.OccurredAt).HasColumnName("occurred_at").IsRequired();
+            entity.Property(m => m.SentAt).HasColumnName("sent_at");
+            entity.Property(m => m.Attempts).HasColumnName("attempts").IsRequired();
+            entity.Property(m => m.LastError).HasColumnName("last_error").HasMaxLength(500);
+
+            // KISMİ (partial) indeks: yalnız GÖNDERİLMEMİŞ notları kapsar.
+            // Görevli her saniye "gönderilmemiş notlar hangileri?" diye soruyor.
+            // Tablo zamanla binlerce gönderilmiş notla dolsa bile bu indeks
+            // yalnız bekleyenleri içerdiği için küçük ve hızlı kalır.
+            entity.HasIndex(m => m.OccurredAt)
+                .HasDatabaseName("ix_outbox_messages_unsent")
+                .HasFilter("sent_at IS NULL");
         });
     }
 }

@@ -1,5 +1,5 @@
-// JSON'a çevirme.
-using System.Text.Json;
+// Metni UTF-8 baytlara çevirme.
+using System.Text;
 // RabbitMQ istemcisi: ConnectionFactory, IConnection, IChannel, BasicProperties.
 using RabbitMQ.Client;
 
@@ -19,7 +19,7 @@ namespace YgzBank.Onboarding.Api.Messaging;
 // "Publisher confirm": RabbitMQ'ya "mesajı gerçekten aldın ve kuyruğa yazdın
 // mı?" diye sormak. Onay gelmeden "gönderdim" saymıyoruz.
 // -----------------------------------------------------------------------------
-public sealed class RabbitMqPublisher(IConfiguration configuration, ILogger<RabbitMqPublisher> logger)
+public sealed class RabbitMqPublisher(IConfiguration configuration)
     : IAsyncDisposable
 {
     // Aynı anda yalnız bir isteğin bağlantı kurmasına ya da kanalı kullanmasına
@@ -27,23 +27,28 @@ public sealed class RabbitMqPublisher(IConfiguration configuration, ILogger<Rabb
     private readonly SemaphoreSlim _lock = new(1, 1);
 
     // İlk mesajda açılır (lazy). Uygulama açılışında RabbitMQ kapalıysa servis
-    // yine de açılabilsin, başvuru dışındaki işler (GET) çalışsın.
+    // yine de açılabilsin; OutboxRelay RabbitMQ gelene kadar her turda dener.
     private IConnection? _connection;
     private IChannel? _channel;
 
-    // Mesajı JSON'a çevirip exchange'e bırakır ve RabbitMQ'nun onayını bekler.
-    public async Task PublishAsync<T>(
-        string exchange, string routingKey, string messageType, Guid messageId, T message,
+    // Hazır JSON metnini exchange'e bırakır ve RabbitMQ'nun onayını bekler.
+    //
+    // 1.1'de endpoint bu sınıfı doğrudan çağırıyordu (PublishAsync<T>). 1.2'den
+    // beri tek çağıran OutboxRelay: notlar giden kutusunda zaten JSON metni
+    // olarak duruyor, burada yalnız baytlara çevrilip gönderiliyor.
+    public async Task PublishRawAsync(
+        string exchange, string routingKey, string messageType, Guid messageId, string payloadJson,
         CancellationToken cancellationToken)
     {
-        // Gövde: UTF-8 JSON baytları. camelCase: diğer servislerin okuduğu biçim.
-        var body = JsonSerializer.SerializeToUtf8Bytes(message, JsonSerializerOptions.Web);
+        // Gövde: UTF-8 baytlar.
+        var body = Encoding.UTF8.GetBytes(payloadJson);
 
         // Mesaj başlıkları (properties). Gövdeyi açmadan okunabilen bilgiler.
         var properties = new BasicProperties
         {
-            // Benzersiz mesaj kimliği. Alıcı, aynı mesajı ikinci kez alırsa
-            // (RabbitMQ "en az bir kez" teslim eder) bununla anlayabilir.
+            // Mesaj kimliği = giden kutusundaki not kimliği. Not iki kez
+            // gönderilirse (en az bir kez) iki gönderimde de AYNI kimlik olur;
+            // alıcı tekrarı bununla fark edebilir.
             MessageId = messageId.ToString(),
             // Mesajın tipi ve sürümü (kyc.check.v1).
             Type = messageType,
@@ -73,9 +78,6 @@ public sealed class RabbitMqPublisher(IConfiguration configuration, ILogger<Rabb
         {
             _lock.Release();
         }
-
-        logger.LogInformation(
-            "Mesaj gönderildi. Type={MessageType} MessageId={MessageId}", messageType, messageId);
     }
 
     // Bağlantı ve kanal yoksa (ya da kopmuşsa) açar. Kilit içinden çağrılır.

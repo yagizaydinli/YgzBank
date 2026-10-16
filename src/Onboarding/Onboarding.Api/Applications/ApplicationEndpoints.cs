@@ -1,4 +1,4 @@
-// RabbitMqPublisher ve KycCheckRequested bu namespace'te.
+// OutboxMessage ve KycCheckRequested bu namespace'te.
 using YgzBank.Onboarding.Api.Messaging;
 
 namespace YgzBank.Onboarding.Api.Applications;
@@ -79,7 +79,6 @@ public static class ApplicationEndpoints
     private static async Task<IResult> CreateApplication(
         CreateApplicationRequest request,
         IApplicationStore store,
-        RabbitMqPublisher publisher,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -104,44 +103,38 @@ public static class ApplicationEndpoints
             Status: "Submitted",
             CreatedAt: DateTimeOffset.UtcNow);
 
-        // 3) Kaydet. "await": INSERT bitene kadar bekle, ama thread'i meşgul etmeden.
-        await store.AddAsync(application, cancellationToken);
+        // 3) KYC kontrolünü isteyen notu HAZIRLA (henüz göndermiyoruz).
+        //    1.1'de burada doğrudan RabbitMQ'ya gönderiyorduk; RabbitMQ kapalıyken
+        //    başvuru kaydedilip not kayboluyordu (dual write). 1.2'de not,
+        //    başvuruyla birlikte giden kutusuna (outbox_messages) yazılacak.
+        //    Gönderme işini arka plandaki OutboxRelay yapacak.
+        var kycCommand = OutboxMessage.Create(
+            KycCheckRequested.MessageType,
+            KycCheckRequested.Exchange,
+            KycCheckRequested.RoutingKey,
+            new KycCheckRequested(
+                application.Id,
+                application.NationalId,
+                application.FirstName,
+                application.LastName,
+                RequestedAt: DateTimeOffset.UtcNow));
 
-        // 4) Logla. Yalnız kimlik ve kanal yazıyoruz; ad, TCKN, e-posta, telefon
+        // 4) Başvuruyu ve notu TEK transaction'da kaydet. Ya ikisi birden
+        //    yazılır ya hiçbiri. RabbitMQ'nun o an açık olup olmaması artık
+        //    bu isteği hiç ilgilendirmiyor.
+        await store.AddAsync(application, [kycCommand], cancellationToken);
+
+        // 5) Logla. Yalnız kimlik ve kanal yazıyoruz; ad, TCKN, e-posta, telefon
         //    YOK. Loglar genelde birçok kişinin erişebildiği sistemlere gider;
         //    kişisel veri oraya girmemeli (KVKK).
         //    {ApplicationId} gibi yer tutucular "structured logging"dir: değer
         //    metne gömülmez, ayrı alan olarak saklanır ve sonradan aranabilir.
         var logger = loggerFactory.CreateLogger("Onboarding.Applications");
         logger.LogInformation(
-            "Başvuru alındı. ApplicationId={ApplicationId} Channel={Channel}",
+            "Başvuru alındı. ApplicationId={ApplicationId} Channel={Channel} OutboxMessageId={OutboxMessageId}",
             application.Id,
-            application.Channel);
-
-        // 5) KYC kontrolünü İSTE (1.1). Compliance'ı HTTP ile çağırıp sonucu
-        //    BEKLEMİYORUZ: nüfus sorgusu yavaş ve dış bir servise bağlı. Komutu
-        //    kuyruğa bırakıyoruz; Compliance hazır olduğunda işleyecek. Müşteri
-        //    "başvurunuz alındı" cevabını hemen alıyor.
-        //
-        //    BİLEREK BIRAKILAN SORUN (dual write): Yukarıda veritabanına yazdık,
-        //    burada RabbitMQ'ya yazıyoruz. İki ayrı sisteme yazma TEK bir işlem
-        //    değil. RabbitMQ şu an kapalıysa başvuru kaydedilmiş olur ama KYC
-        //    komutu hiç gitmez; başvuru sonsuza dek "Submitted"ta kalır. Ters
-        //    sıra da çözüm değil (mesaj gider ama kayıt başarısız olabilir).
-        //    Rehberdeki denemede bunu göreceğiz; çözümü (transactional outbox)
-        //    sonraki adımlarda.
-        await publisher.PublishAsync(
-            KycCheckRequested.Exchange,
-            KycCheckRequested.RoutingKey,
-            KycCheckRequested.MessageType,
-            messageId: Guid.NewGuid(),
-            new KycCheckRequested(
-                application.Id,
-                application.NationalId,
-                application.FirstName,
-                application.LastName,
-                RequestedAt: DateTimeOffset.UtcNow),
-            cancellationToken);
+            application.Channel,
+            kycCommand.Id);
 
         // 6) 201 Created dön. Location başlığı yeni başvurunun adresini taşır
         //    (/api/v1/applications/{id}); istemci durumu oradan sorgulayabilir.

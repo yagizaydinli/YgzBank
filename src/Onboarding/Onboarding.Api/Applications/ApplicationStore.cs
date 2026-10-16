@@ -1,5 +1,7 @@
 // FirstOrDefaultAsync, AsNoTracking gibi EF Core metotları.
 using Microsoft.EntityFrameworkCore;
+// OutboxMessage bu namespace'te.
+using YgzBank.Onboarding.Api.Messaging;
 // OnboardingDbContext bu namespace'te.
 using YgzBank.Onboarding.Api.Persistence;
 
@@ -21,8 +23,12 @@ namespace YgzBank.Onboarding.Api.Applications;
 // -----------------------------------------------------------------------------
 public interface IApplicationStore
 {
-    // Yeni başvuruyu kaydeder.
-    Task AddAsync(OnboardingApplication application, CancellationToken cancellationToken);
+    // Yeni başvuruyu ve onunla birlikte gönderilecek notları (giden kutusu)
+    // TEK transaction'da kaydeder: ya hepsi yazılır ya hiçbiri. (1.2)
+    Task AddAsync(
+        OnboardingApplication application,
+        IReadOnlyList<OutboxMessage> outboxMessages,
+        CancellationToken cancellationToken);
 
     // Kimliğe göre başvuruyu bulur; yoksa null döner.
     Task<OnboardingApplication?> FindAsync(Guid id, CancellationToken cancellationToken);
@@ -45,15 +51,21 @@ public interface IApplicationStore
 // -----------------------------------------------------------------------------
 public sealed class EfApplicationStore(OnboardingDbContext dbContext) : IApplicationStore
 {
-    public async Task AddAsync(OnboardingApplication application, CancellationToken cancellationToken)
+    public async Task AddAsync(
+        OnboardingApplication application,
+        IReadOnlyList<OutboxMessage> outboxMessages,
+        CancellationToken cancellationToken)
     {
-        // Yeni satırı EF'in takip listesine ekle. Henüz veritabanına gitmedi.
+        // Yeni satırları EF'in takip listesine ekle. Henüz veritabanına gitmedi.
         dbContext.Applications.Add(application);
+        dbContext.OutboxMessages.AddRange(outboxMessages);
 
-        // Takip edilen tüm değişiklikleri tek transaction'da veritabanına yaz.
-        // Burada EF bir "INSERT INTO applications ..." komutu üretir. Değerler
-        // komutun içine metin olarak gömülmez, parametre olarak gider; bu yüzden
-        // SQL injection mümkün değildir.
+        // Takip edilen TÜM değişiklikleri TEK transaction'da veritabanına yaz:
+        // "INSERT INTO applications ..." ve "INSERT INTO outbox_messages ...".
+        // Biri başarısız olursa PostgreSQL ikisini birden geri alır. Böylece
+        // "başvuru var ama notu yok" ya da "not var ama başvuru yok" durumu
+        // OLUŞAMAZ. Outbox deseninin bütün sırrı bu tek satır.
+        // Değerler komuta parametre olarak gider; SQL injection mümkün değildir.
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 

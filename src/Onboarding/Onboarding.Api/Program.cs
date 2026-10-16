@@ -13,7 +13,7 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 // Başvuru ile ilgili sınıflar (endpoint'ler, depo) bu namespace'te.
 using YgzBank.Onboarding.Api.Applications;
-// RabbitMqPublisher bu namespace'te.
+// RabbitMqPublisher ve OutboxRelay bu namespace'te.
 using YgzBank.Onboarding.Api.Messaging;
 // Veritabanı bağlamı (OnboardingDbContext) bu namespace'te.
 using YgzBank.Onboarding.Api.Persistence;
@@ -51,6 +51,11 @@ builder.Services.AddScoped<IApplicationStore, EfApplicationStore>();
 // uygulama boyunca tek bağlantı açık tutulur. Uygulama kapanırken DI kapsayıcısı
 // DisposeAsync'i çağırır ve bağlantı düzgünce kapanır.
 builder.Services.AddSingleton<RabbitMqPublisher>();
+
+// Giden kutusu görevlisi (1.2): outbox_messages tablosundaki gönderilmemiş
+// notları her saniye RabbitMQ'ya taşır. Uygulama açılınca başlar, kapanınca durur.
+// Endpoint artık RabbitMQ'yu hiç çağırmıyor; RabbitMqPublisher'ı yalnız bu görevli kullanıyor.
+builder.Services.AddHostedService<OutboxRelay>();
 
 // Sağlık kontrolleri. "ready" etiketli kontrol, veritabanına basit bir sorgu
 // atar. Liveness/readiness ayrımı aşağıda, endpoint'lerde açıklanıyor.
