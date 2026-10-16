@@ -93,7 +93,7 @@ footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);font-si
     <h1>YgzBank</h1>
     <p class="lede">Bir bankanın hesap açılış sürecini microservice'lerle kurarak RabbitMQ, Kafka, Redis, kimlik doğrulama ve yetkilendirme, BFF ve rate limiting öğrenmek için yazılan proje. Sonunda React ile şube ekranı, React Native ile müşteri uygulaması gelecek. Her teknoloji ancak gerçek bir ihtiyaç doğduğunda ekleniyor.</p>
     <div class="meta"><span>Durum tarihi: 15.10.2026</span><span>Kaynak: README.md, docs/OGRENME_REHBERI.md</span></div>
-    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 0 · Adım 0.4 tamamlandı.</b> Customer servisi Müşteri 360 için Onboarding'i HTTP ile çağırıyor; henüz korumasız.</span></div>
+    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 0 tamamlandı (0.5).</b> Onboarding çağrısı zaman aşımı, retry ve devre kesiciyle korunuyor. Sırada Aşama 1: mesajlaşma.</span></div>
   </header>
 
   <!-- MİMARİ -->
@@ -145,7 +145,7 @@ flowchart LR
   OB -->|onboarding DB| PG
   ACC --> PG
   CRM -->|customer DB| PG
-  CRM ==>|"HTTP: TCKN ile başvurular"| OB
+  CRM ==>|"HTTP + zaman aşımı / retry / devre kesici"| OB
   DEV([Sen: curl / .http]) -->|"HTTP :5101"| OB
   DEV -->|"HTTP :5102"| CRM
   MIG[/migrator'lar<br/>tek seferlik işler/] -.->|şema| PG
@@ -173,44 +173,45 @@ flowchart LR
   <!-- SON ADIM -->
   <section id="son-adim">
     <div class="sec-head">
-      <div class="eyebrow">16.10.2026 · Adım 0.4 · commit a43c9d6</div>
-      <h2>Son adım: Customer servisi ve servisler arası HTTP</h2>
-      <p class="muted">İki servis ilk kez konuştu. Müşteri 360, müşteriyi kendi veritabanından, başvuruları Onboarding'den HTTP ile alıyor. Bu adımda bilerek korumasız bırakıldı, sorunu görmek için.</p>
+      <div class="eyebrow">16.10.2026 · Adım 0.5 · commit 94df25a</div>
+      <h2>Son adım: dayanıklılık</h2>
+      <p class="muted">Customer'ın Onboarding çağrısı artık zaman aşımı, yeniden deneme ve devre kesiciyle korunuyor. Onboarding yokken Müşteri 360 çökmüyor, kısmi cevap dönüyor. Aşama 0 bu adımla tamamlandı.</p>
     </div>
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Onboarding</th><th>Müşteri 360</th><th>Müşteri kartı</th><th>Customer readiness</th></tr></thead>
+        <thead><tr><th>Durum</th><th>0.4 korumasız</th><th>0.5</th></tr></thead>
         <tbody>
-          <tr><td><span class="chip ok">Çalışıyor</span></td><td><code>200</code>, 20-170 ms</td><td><code>200</code></td><td>Healthy</td></tr>
-          <tr><td><span class="chip part">Kapalı</span></td><td><code>500</code>, <b>4 sn</b> sonra</td><td><code>200</code>, 8 ms</td><td>Healthy</td></tr>
-          <tr><td><span class="chip part">Donmuş</span></td><td><code>500</code>, <b>100 sn</b> sonra</td><td></td><td></td></tr>
+          <tr><td>Onboarding kapalı, ilk istek</td><td><code>500</code>, 4 sn</td><td><code>200</code> kısmi, 2,6 sn</td></tr>
+          <tr><td>Onboarding kapalı, sonrakiler</td><td><code>500</code>, 4 sn</td><td><code>200</code> kısmi, <b>8 ms</b> (devre açık)</td></tr>
+          <tr><td>Onboarding donmuş, ilk istek</td><td><code>500</code>, <b>100 sn</b></td><td><code>200</code> kısmi, 2,4 sn</td></tr>
+          <tr><td>Onboarding donmuş, sonrakiler</td><td><code>500</code>, 100 sn</td><td><code>200</code> kısmi, 8 ms</td></tr>
+          <tr><td>Onboarding düzelince</td><td></td><td>15 sn sonra yarı açık deneme, tam veri</td></tr>
         </tbody>
       </table>
     </div>
     <div class="two">
       <div>
-        <h3>Ne öğrenildi</h3>
+        <h3>Hat: dıştan içe</h3>
+<pre class="code">[1 Toplam zaman aşımı  3 sn]
+  [2 Retry  2 kez, üstel + jitter]
+    [3 Devre kesici  %50 / 4 / 15 sn]
+      [4 Deneme zaman aşımı  1 sn]
+        → HTTP → Onboarding</pre>
         <ul class="rules">
-          <li>Senkron çağrı = çalışma zamanı bağımlılığı, zincirleme arıza</li>
-          <li>Donmuş servis kapalı servisten tehlikeli; varsayılan zaman aşımı 100 sn</li>
-          <li>Readiness'a başka servisi koyma; <code>depends_on</code>'a da</li>
-          <li>API composition: JOIN yerine kodda birleştirme</li>
-          <li>Tolerant reader; kod değil JSON sözleşmesi</li>
-          <li>Küçük yardımcıyı kopyala, iş mantığını kopyalama</li>
-          <li>Benzersizliği veritabanı uygular: 5 eşzamanlı istekten tek <code>201</code></li>
-          <li>İndeks; TCKN adrese değil gövdeye</li>
+          <li>Yalnız geçici hatalar ve yalnız tekrarı güvenli istekler yeniden denenir</li>
+          <li><code>null</code> = bilmiyoruz, <code>[]</code> = yok</li>
+          <li>4xx yutulmaz: bizim hatamızı gizlemesin</li>
         </ul>
       </div>
       <div>
-        <h3>Yolda bulunan hata</h3>
-<pre class="code">init betiği, parola eksik:
-  mesaj   → "tanimli degil"  ✓
-  çıkış   → 0  ✗  (\quit kod almıyor)
-  compose → servisleri başlatırdı
-
-düzeltme: RAISE EXCEPTION + ON_ERROR_STOP
-  çıkış   → 3  ✓</pre>
-        <p class="muted" style="font-size:.92rem">Yalnız mutlu yolu deneseydik görmezdik. 0.5'te zaman aşımı, retry, devre kesici ve Onboarding yokken kısmi cevap gelecek.</p>
+        <h3>Bulgu: soğuk başlangıç</h3>
+<pre class="code">Onboarding yeniden başladı
+yarı açık deneme → 1 sn'de kesildi
+  (ilk istek ~2 sn: JIT, EF, bağlantı)
+devre yeniden açıldı
+15 sn sonra deneme → 0,43 sn ✓
+devre kapandı</pre>
+        <p class="muted" style="font-size:.92rem">Zaman aşımını ortalamaya göre değil ölçülmüş en kötü duruma göre seç, ya da servisi trafiğe açmadan ısıt. Kalıcı çözüm Aşama 1'de: Customer başvuruların kendi kopyasını olaylarla tutacak.</p>
       </div>
     </div>
   </section>
@@ -223,8 +224,8 @@ düzeltme: RAISE EXCEPTION + ON_ERROR_STOP
       <p class="muted">Güvenli kodlama ayrı bir aşama değil, her adımın içinde.</p>
     </div>
     <ol class="road">
-      <li class="active" data-n="0"><div class="row"><h3>Temel</h3><span class="chip part">Sürüyor · 0.4 bitti</span></div><p>0.1 iskelet ve Docker ✓ · 0.2 Onboarding servisi ve Dockerfile ✓ · 0.3 PostgreSQL'e kalıcılık ✓ · 0.4 Customer servisi ve servisler arası HTTP ✓ · 0.5 Dayanıklılık: zaman aşımı, retry, devre kesici</p></li>
-      <li data-n="1"><div class="row"><h3>Mesajlaşma</h3></div><p>RabbitMQ ile KYC komut kuyruğu, retry, dead-letter. Kafka ile olaylar, birden çok tüketici, replay. Outbox'ı önce elle yazmak.</p></li>
+      <li class="done" data-n="0"><div class="row"><h3>Temel</h3><span class="chip ok">Tamamlandı</span></div><p>0.1 iskelet ve Docker ✓ · 0.2 Onboarding servisi ve Dockerfile ✓ · 0.3 PostgreSQL'e kalıcılık ✓ · 0.4 Customer servisi ve servisler arası HTTP ✓ · 0.5 Dayanıklılık: zaman aşımı, retry, devre kesici ✓</p></li>
+      <li class="active" data-n="1"><div class="row"><h3>Mesajlaşma</h3><span class="chip part">Sırada</span></div><p>RabbitMQ ile KYC komut kuyruğu, retry, dead-letter. Kafka ile olaylar, birden çok tüketici, replay. Outbox'ı önce elle yazmak.</p></li>
       <li data-n="2"><div class="row"><h3>Redis</h3></div><p>Idempotency, Müşteri 360 için cache-aside, TTL'li OTP.</p></li>
       <li data-n="3"><div class="row"><h3>Güvenlik</h3></div><p>Keycloak, JWT, roller, kaynak bazlı yetki, servisler arası kimlik, secret yönetimi, PII.</p></li>
       <li data-n="4"><div class="row"><h3>BFF ve rate limiting</h3></div><p>Mobile BFF ve Branch BFF, oturum Redis'te, kullanıcı ve IP bazlı limitler.</p></li>
@@ -255,6 +256,9 @@ düzeltme: RAISE EXCEPTION + ON_ERROR_STOP
       <div class="term"><b>Liveness / readiness</b><p>Süreç ölü mü (yeniden başlat), bağımlılık mı yok (trafiği kes).</p></div>
       <div class="term"><b>Zincirleme arıza</b><p>Bir servisin sorunu, onu senkron çağıran servise taşınır.</p></div>
       <div class="term"><b>Tolerant reader</b><p>Yalnız ihtiyacın olan alanları oku; karşı taraf alan eklediğinde bozulma.</p></div>
+      <div class="term"><b>Retry + jitter</b><p>Geçici hatada artan beklemeyle tekrar dene; rastgelelik eşzamanlı dalgayı dağıtır.</p></div>
+      <div class="term"><b>Devre kesici</b><p>Sürekli hata veren servise bir süre hiç gitme; kapalı, açık, yarı açık.</p></div>
+      <div class="term"><b>Kısmi cevap</b><p>Bağımlılık yokken çökme; eksiği açıkça belirterek elindekini ver.</p></div>
       <div class="term"><b>Race condition</b><p>"Bak, yoksa ekle" aynı anda iki kez geçer. Kuralı veritabanı uygulamalı.</p></div>
     </div>
   </section>
@@ -296,7 +300,8 @@ düzeltme: RAISE EXCEPTION + ON_ERROR_STOP
           <tr><td>2026-10-15</td><td><b>Adım 0.1</b> · <span class="mono">b8a7952</span></td><td>Compose, image/container, volume, healthcheck, secret ayırma, portu yalnız localhost'a açma. Beş soru doğru yanıtlandı.</td></tr>
           <tr><td>2026-10-15</td><td><b>Adım 0.2</b> · <span class="mono">e193e5d</span></td><td>Minimal API, DI ve singleton, allowlist doğrulama, TCKN algoritması, Problem Details, PII'siz log, multi-stage Dockerfile, root olmayan kullanıcı. Bellekteki verinin restart'ta kaybolduğu görüldü. Windows PowerShell 5.1'de Türkçe gövde UTF-8 bayt olarak gönderilmeli. Altı soru yanıtlandı; root/app farkı canlı denendi.</td></tr>
           <tr><td>2026-10-16</td><td><b>Adım 0.3</b> · <span class="mono">0f7a848</span></td><td>Servise özel DB ve kullanıcı, idempotent init işi, EF Core ve migration bundle, depends_on zinciri, liveness/readiness. Npgsql'in Kerberos log gürültüsü bağlantı ayarıyla kapatıldı. EF Core 10.0.13 üç günlük olduğu için 10.0.12 seçildi. Sorular: yanıtlar birlikte yazıldı; "Customer veriyi nasıl alacak?" sorusu doğru yanıtlandı.</td></tr>
-          <tr><td>2026-10-16</td><td><b>Adım 0.4</b> · <span class="mono">a43c9d6</span></td><td>Customer servisi, typed HttpClient, Müşteri 360. Onboarding kapalıyken 4 sn, donmuşken 100 sn sonra 500. Readiness ve depends_on'da başka servis yok. Unique index ile race'te tek 201. Init betiğinin hata yolunda 0 ile çıktığı bulundu ve düzeltildi.</td></tr>
+          <tr><td>2026-10-16</td><td><b>Adım 0.4</b> · <span class="mono">a43c9d6</span></td><td>Customer servisi, typed HttpClient, Müşteri 360. Onboarding kapalıyken 4 sn, donmuşken 100 sn sonra 500. Readiness ve depends_on'da başka servis yok. Unique index ile race'te tek 201. Init betiğinin hata yolunda 0 ile çıktığı bulundu ve düzeltildi. Sorular: yanıtlar birlikte yazıldı.</td></tr>
+          <tr><td>2026-10-16</td><td><b>Adım 0.5</b> · <span class="mono">94df25a</span></td><td>Resilience hattı (Polly): 100 sn'lik bekleme 2,5 sn'ye, açık devrede 8 ms'ye indi. Kısmi cevapta null/boş liste ayrımı. Soğuk başlangıç bulgusu. Aşama 0 tamamlandı.</td></tr>
         </tbody>
       </table>
     </div>
