@@ -94,6 +94,8 @@ flowchart LR
 
 Güvenli kodlama ayrı bir aşama değil; her adımın içinde. Ayrıntılı anlatım: [docs/OGRENME_REHBERI.md](docs/OGRENME_REHBERI.md)
 
+Hangi sınıfın hangi metodu ne yapıyor, istek hangi sırayla akıyor: [Kod Haritası](https://claude.ai/artifact/SCeNb37s2BhPYjJ3LD6CWY) (kaynağı: [docs/kod-haritasi.html](docs/kod-haritasi.html))
+
 ## Çalıştırma
 
 İlk kez (yalnız bir kere):
