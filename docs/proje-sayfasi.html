@@ -93,7 +93,7 @@ footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);font-si
     <h1>YgzBank</h1>
     <p class="lede">Bir bankanın hesap açılış sürecini microservice'lerle kurarak RabbitMQ, Kafka, Redis, kimlik doğrulama ve yetkilendirme, BFF ve rate limiting öğrenmek için yazılan proje. Sonunda React ile şube ekranı, React Native ile müşteri uygulaması gelecek. Her teknoloji ancak gerçek bir ihtiyaç doğduğunda ekleniyor.</p>
     <div class="meta"><span>Durum tarihi: 15.10.2026</span><span>Kaynak: README.md, docs/OGRENME_REHBERI.md</span></div>
-    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 0 · Adım 0.3 tamamlandı.</b> Onboarding başvuruları PostgreSQL'deki kendi veritabanında, kendi kullanıcısıyla saklıyor.</span></div>
+    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 0 · Adım 0.4 tamamlandı.</b> Customer servisi Müşteri 360 için Onboarding'i HTTP ile çağırıyor; henüz korumasız.</span></div>
   </header>
 
   <!-- MİMARİ -->
@@ -144,13 +144,15 @@ flowchart LR
   K --> NTF
   OB -->|onboarding DB| PG
   ACC --> PG
-  CRM --> PG
+  CRM -->|customer DB| PG
+  CRM ==>|"HTTP: TCKN ile başvurular"| OB
   DEV([Sen: curl / .http]) -->|"HTTP :5101"| OB
-  MIG[/onboarding-migrator<br/>tek seferlik iş/] -.->|şema| PG
+  DEV -->|"HTTP :5102"| CRM
+  MIG[/migrator'lar<br/>tek seferlik işler/] -.->|şema| PG
   classDef calisiyor fill:#d7f0dd,stroke:#1f7a3f,color:#14211f;
   classDef planli fill:#f2f4f5,stroke:#9aa5a8,stroke-dasharray:4 3,color:#5b6b68;
-  class PG,OB,DEV,MIG calisiyor;
-  class RN,WEB,MBFF,BBFF,CMP,ACC,CRM,NTF,RMQ,K,R,KC planli;
+  class PG,OB,CRM,DEV,MIG calisiyor;
+  class RN,WEB,MBFF,BBFF,CMP,ACC,NTF,RMQ,K,R,KC planli;
 </pre>
     </div>
     <div class="table-scroll">
@@ -171,18 +173,17 @@ flowchart LR
   <!-- SON ADIM -->
   <section id="son-adim">
     <div class="sec-head">
-      <div class="eyebrow">16.10.2026 · Adım 0.3 · commit 0f7a848</div>
-      <h2>Son adım: PostgreSQL'e kalıcılık</h2>
-      <p class="muted">0.2'de container yeniden başlayınca kaybolan başvurular artık kalıcı. Her servis kendi veritabanına sahip, şemayı ayrı bir migration işi kuruyor.</p>
+      <div class="eyebrow">16.10.2026 · Adım 0.4 · commit a43c9d6</div>
+      <h2>Son adım: Customer servisi ve servisler arası HTTP</h2>
+      <p class="muted">İki servis ilk kez konuştu. Müşteri 360, müşteriyi kendi veritabanından, başvuruları Onboarding'den HTTP ile alıyor. Bu adımda bilerek korumasız bırakıldı, sorunu görmek için.</p>
     </div>
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Sıra</th><th>Ne</th><th>Ne zaman biter</th></tr></thead>
+        <thead><tr><th>Onboarding</th><th>Müşteri 360</th><th>Müşteri kartı</th><th>Customer readiness</th></tr></thead>
         <tbody>
-          <tr><td class="mono">1 postgres</td><td>Veritabanı sunucusu</td><td>Sürekli çalışır; <code>healthy</code> olunca sıradaki başlar</td></tr>
-          <tr><td class="mono">2 postgres-init</td><td><code>onboarding</code> veritabanı ve <code>onboarding_app</code> kullanıcısı (idempotent)</td><td>İşini yapıp <code>Exited (0)</code></td></tr>
-          <tr><td class="mono">3 onboarding-migrator</td><td>EF Core migration bundle: <code>applications</code> tablosu</td><td>İşini yapıp <code>Exited (0)</code></td></tr>
-          <tr><td class="mono">4 onboarding</td><td>Servis; <code>/health/live</code> ve <code>/health/ready</code></td><td>Sürekli çalışır</td></tr>
+          <tr><td><span class="chip ok">Çalışıyor</span></td><td><code>200</code>, 20-170 ms</td><td><code>200</code></td><td>Healthy</td></tr>
+          <tr><td><span class="chip part">Kapalı</span></td><td><code>500</code>, <b>4 sn</b> sonra</td><td><code>200</code>, 8 ms</td><td>Healthy</td></tr>
+          <tr><td><span class="chip part">Donmuş</span></td><td><code>500</code>, <b>100 sn</b> sonra</td><td></td><td></td></tr>
         </tbody>
       </table>
     </div>
@@ -190,30 +191,26 @@ flowchart LR
       <div>
         <h3>Ne öğrenildi</h3>
         <ul class="rules">
-          <li>Database per service ve veritabanında en az yetki</li>
-          <li><code>depends_on</code>: started, healthy, completed_successfully</li>
-          <li>İdempotent betik: ikinci çalıştırmada <code>CREATE</code> atlanır</li>
-          <li>EF Core, parametreli sorgu, migration ve geçmiş tablosu</li>
-          <li>Migration neden uygulama açılışında değil, ayrı bir işte</li>
-          <li>Asenkron G/Ç ve <code>CancellationToken</code></li>
-          <li>Liveness ve readiness: yeniden başlat mı, trafiği kes mi</li>
+          <li>Senkron çağrı = çalışma zamanı bağımlılığı, zincirleme arıza</li>
+          <li>Donmuş servis kapalı servisten tehlikeli; varsayılan zaman aşımı 100 sn</li>
+          <li>Readiness'a başka servisi koyma; <code>depends_on</code>'a da</li>
+          <li>API composition: JOIN yerine kodda birleştirme</li>
+          <li>Tolerant reader; kod değil JSON sözleşmesi</li>
+          <li>Küçük yardımcıyı kopyala, iş mantığını kopyalama</li>
+          <li>Benzersizliği veritabanı uygular: 5 eşzamanlı istekten tek <code>201</code></li>
+          <li>İndeks; TCKN adrese değil gövdeye</li>
         </ul>
       </div>
       <div>
-        <h3>Doğrulandı</h3>
-<pre class="code">restart onboarding     → GET 200
-down + up              → GET 200
-migrator 2. kez        → "already up to date"
+        <h3>Yolda bulunan hata</h3>
+<pre class="code">init betiği, parola eksik:
+  mesaj   → "tanimli degil"  ✓
+  çıkış   → 0  ✗  (\quit kod almıyor)
+  compose → servisleri başlatırdı
 
-başka servis kullanıcısı → no CONNECT privilege
-onboarding_app CREATE ROLE → reddedildi
-
-postgres stop
-  /health/live         → 200 Healthy
-  /health/ready        → 503 Unhealthy
-  POST                 → 500 (ayrıntısız)
-  loglarda TCKN        → yok</pre>
-        <p class="muted" style="font-size:.92rem">Açık konular: DB kapalıyken 500 yerine 503, TCKN'nin veritabanında açık metin olması ve DB bağlantısında TLS olmaması. Bilerek sonraya bırakıldı.</p>
+düzeltme: RAISE EXCEPTION + ON_ERROR_STOP
+  çıkış   → 3  ✓</pre>
+        <p class="muted" style="font-size:.92rem">Yalnız mutlu yolu deneseydik görmezdik. 0.5'te zaman aşımı, retry, devre kesici ve Onboarding yokken kısmi cevap gelecek.</p>
       </div>
     </div>
   </section>
@@ -226,7 +223,7 @@ postgres stop
       <p class="muted">Güvenli kodlama ayrı bir aşama değil, her adımın içinde.</p>
     </div>
     <ol class="road">
-      <li class="active" data-n="0"><div class="row"><h3>Temel</h3><span class="chip part">Sürüyor · 0.3 bitti</span></div><p>0.1 iskelet ve Docker ✓ · 0.2 Onboarding servisi ve Dockerfile ✓ · 0.3 PostgreSQL'e kalıcılık ✓ · 0.4 Customer servisi ve servisler arası HTTP'nin sorunları</p></li>
+      <li class="active" data-n="0"><div class="row"><h3>Temel</h3><span class="chip part">Sürüyor · 0.4 bitti</span></div><p>0.1 iskelet ve Docker ✓ · 0.2 Onboarding servisi ve Dockerfile ✓ · 0.3 PostgreSQL'e kalıcılık ✓ · 0.4 Customer servisi ve servisler arası HTTP ✓ · 0.5 Dayanıklılık: zaman aşımı, retry, devre kesici</p></li>
       <li data-n="1"><div class="row"><h3>Mesajlaşma</h3></div><p>RabbitMQ ile KYC komut kuyruğu, retry, dead-letter. Kafka ile olaylar, birden çok tüketici, replay. Outbox'ı önce elle yazmak.</p></li>
       <li data-n="2"><div class="row"><h3>Redis</h3></div><p>Idempotency, Müşteri 360 için cache-aside, TTL'li OTP.</p></li>
       <li data-n="3"><div class="row"><h3>Güvenlik</h3></div><p>Keycloak, JWT, roller, kaynak bazlı yetki, servisler arası kimlik, secret yönetimi, PII.</p></li>
@@ -256,6 +253,9 @@ postgres stop
       <div class="term"><b>İdempotent</b><p>Kaç kez çalışırsa çalışsın sonuç aynı. Yeniden denenebilen her iş böyle yazılır.</p></div>
       <div class="term"><b>Migration</b><p>Şemanın sürüm geçmişi; uygulananlar <code>__EFMigrationsHistory</code>'de, yalnız eksikler uygulanır.</p></div>
       <div class="term"><b>Liveness / readiness</b><p>Süreç ölü mü (yeniden başlat), bağımlılık mı yok (trafiği kes).</p></div>
+      <div class="term"><b>Zincirleme arıza</b><p>Bir servisin sorunu, onu senkron çağıran servise taşınır.</p></div>
+      <div class="term"><b>Tolerant reader</b><p>Yalnız ihtiyacın olan alanları oku; karşı taraf alan eklediğinde bozulma.</p></div>
+      <div class="term"><b>Race condition</b><p>"Bak, yoksa ekle" aynı anda iki kez geçer. Kuralı veritabanı uygulamalı.</p></div>
     </div>
   </section>
 
@@ -295,7 +295,8 @@ postgres stop
           <tr><td>2026-10-15</td><td><b>Sıfırdan başlangıç</b></td><td>Eski sürümde saga, outbox ve tablolar aynı anda gelmişti. Yeni kural: adım başına tek kavram, altyapı ihtiyaç doğunca.</td></tr>
           <tr><td>2026-10-15</td><td><b>Adım 0.1</b> · <span class="mono">b8a7952</span></td><td>Compose, image/container, volume, healthcheck, secret ayırma, portu yalnız localhost'a açma. Beş soru doğru yanıtlandı.</td></tr>
           <tr><td>2026-10-15</td><td><b>Adım 0.2</b> · <span class="mono">e193e5d</span></td><td>Minimal API, DI ve singleton, allowlist doğrulama, TCKN algoritması, Problem Details, PII'siz log, multi-stage Dockerfile, root olmayan kullanıcı. Bellekteki verinin restart'ta kaybolduğu görüldü. Windows PowerShell 5.1'de Türkçe gövde UTF-8 bayt olarak gönderilmeli. Altı soru yanıtlandı; root/app farkı canlı denendi.</td></tr>
-          <tr><td>2026-10-16</td><td><b>Adım 0.3</b> · <span class="mono">0f7a848</span></td><td>Servise özel DB ve kullanıcı, idempotent init işi, EF Core ve migration bundle, depends_on zinciri, liveness/readiness. Npgsql'in Kerberos log gürültüsü bağlantı ayarıyla kapatıldı. EF Core 10.0.13 üç günlük olduğu için 10.0.12 seçildi.</td></tr>
+          <tr><td>2026-10-16</td><td><b>Adım 0.3</b> · <span class="mono">0f7a848</span></td><td>Servise özel DB ve kullanıcı, idempotent init işi, EF Core ve migration bundle, depends_on zinciri, liveness/readiness. Npgsql'in Kerberos log gürültüsü bağlantı ayarıyla kapatıldı. EF Core 10.0.13 üç günlük olduğu için 10.0.12 seçildi. Sorular: yanıtlar birlikte yazıldı; "Customer veriyi nasıl alacak?" sorusu doğru yanıtlandı.</td></tr>
+          <tr><td>2026-10-16</td><td><b>Adım 0.4</b> · <span class="mono">a43c9d6</span></td><td>Customer servisi, typed HttpClient, Müşteri 360. Onboarding kapalıyken 4 sn, donmuşken 100 sn sonra 500. Readiness ve depends_on'da başka servis yok. Unique index ile race'te tek 201. Init betiğinin hata yolunda 0 ile çıktığı bulundu ve düzeltildi.</td></tr>
         </tbody>
       </table>
     </div>
