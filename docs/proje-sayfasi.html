@@ -93,7 +93,7 @@ footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--line);font-si
     <h1>YgzBank</h1>
     <p class="lede">Bir bankanın hesap açılış sürecini microservice'lerle kurarak RabbitMQ, Kafka, Redis, kimlik doğrulama ve yetkilendirme, BFF ve rate limiting öğrenmek için yazılan proje. Sonunda React ile şube ekranı, React Native ile müşteri uygulaması gelecek. Her teknoloji ancak gerçek bir ihtiyaç doğduğunda ekleniyor.</p>
     <div class="meta"><span>Durum tarihi: 15.10.2026</span><span>Kaynak: README.md, docs/OGRENME_REHBERI.md</span></div>
-    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 1 · Adım 1.1 tamamlandı.</b> Onboarding, Compliance'a RabbitMQ ile KYC komutu bırakıyor. Açık sorun: dual write (1.2'de outbox).</span></div>
+    <div class="here"><span class="chip ok">Şu an buradayız</span><span><b>Aşama 1 · Adım 1.2 tamamlandı.</b> KYC notu başvuruyla aynı transaction'da giden kutusuna yazılıyor, görevli RabbitMQ'ya taşıyor. RabbitMQ kapalıyken de not kaybolmuyor.</span></div>
   </header>
 
   <!-- MİMARİ -->
@@ -137,7 +137,7 @@ flowchart LR
   BBFF --> KC
   MBFF --> R
   BBFF --> R
-  OB -->|"KYC komutu (kyc.check)"| RMQ -->|"compliance.kyc-check"| CMP
+  OB -->|"KYC komutu: outbox → görevli (kyc.check)"| RMQ -->|"compliance.kyc-check"| CMP
   OB -->|olaylar| K
   K --> ACC
   K --> CRM
@@ -173,20 +173,20 @@ flowchart LR
   <!-- SON ADIM -->
   <section id="son-adim">
     <div class="sec-head">
-      <div class="eyebrow">16.10.2026 · Aşama 1 · Adım 1.1 · commit 661c5a5</div>
-      <h2>Son adım: RabbitMQ ile KYC komutu</h2>
-      <p class="muted">Onboarding artık Compliance'ı beklemiyor: "bu kişiyi kontrol et" komutunu kuyruğa bırakıp müşteriye hemen cevap dönüyor. Compliance, kuyruğu dinleyen bir işçi.</p>
+      <div class="eyebrow">16.10.2026 · Aşama 1 · Adım 1.2 · commit 46d1cb6</div>
+      <h2>Son adım: transactional outbox</h2>
+      <p class="muted">Başvuru masası notu artık not kutusuna götürmüyor; başvuruyla aynı anda kendi dolabındaki "giden kutusu" çekmecesine koyuyor. Ayrı bir görevli her saniye çekmecedeki notları RabbitMQ'ya taşıyor.</p>
     </div>
-<pre class="code">Onboarding --(kyc.check)--> [ygzbank.compliance] --> [compliance.kyc-check] --> Compliance işçisi</pre>
+<pre class="code">Müşteri → Onboarding: [başvuru + KYC notu] → PostgreSQL (tek transaction)
+                                           ↓ her saniye
+                                     OutboxRelay → RabbitMQ → Compliance</pre>
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Senaryo</th><th>Sonuç</th></tr></thead>
+        <thead><tr><th>Senaryo</th><th>1.1</th><th>1.2</th></tr></thead>
         <tbody>
-          <tr><td>Normal</td><td>Başvuru <code>201</code>, 15-146 ms; KYC 1,5-3 sn ama müşteri beklemiyor</td></tr>
-          <tr><td>Compliance kapalı</td><td>Başvurular <code>201</code>, mesajlar kuyrukta bekledi, açılınca işlendi</td></tr>
-          <tr><td>İki işçi</td><td>İşler dönüşümlü dağıldı (6/6)</td></tr>
-          <tr><td>İşçi işlerken öldü</td><td>Mesaj kaybolmadı, <code>TekrarTeslim=True</code> ile yeniden geldi</td></tr>
-          <tr><td><span class="chip part">RabbitMQ kapalı</span></td><td>Müşteri <code>500</code> aldı ama başvuru <b>kaydedildi</b>, komut <b>gitmedi</b> (dual write)</td></tr>
+          <tr><td>Normal</td><td><code>201</code>, mesaj hemen</td><td><code>201</code>, not ~1 sn içinde taşındı</td></tr>
+          <tr><td><span class="chip part">RabbitMQ kapalı</span></td><td>Müşteri <code>500</code>, başvuru kaydedildi, not <b>kayboldu</b></td><td>Müşteri <b><code>201</code></b>, not bekledi; RabbitMQ gelince 6 sn içinde taşındı</td></tr>
+          <tr><td>İki kopya, 40 eşzamanlı başvuru</td><td></td><td>Görevliler 20/20 paylaştı; her başvuru <b>tam bir kez</b> işlendi</td></tr>
         </tbody>
       </table>
     </div>
@@ -194,24 +194,21 @@ flowchart LR
       <div>
         <h3>Ne öğrenildi</h3>
         <ul class="rules">
-          <li>Kuyruk: servisler aynı anda ayakta olmak zorunda değil</li>
-          <li>Komut (tek alıcı) ve olay (çok dinleyici)</li>
-          <li>Exchange, routing key, kuyruk, bağlama, vhost</li>
-          <li>Kalıcı mesaj, publisher confirm, manuel ack</li>
-          <li>En az bir kez teslim, idempotent alıcı ihtiyacı</li>
-          <li>Prefetch ve rekabet eden tüketiciler</li>
-          <li>Topolojiyi init işi kurar; servis yalnız yazar ya da yalnız okur</li>
+          <li>İkinci yazmayı aynı veritabanına çekmek: tek transaction</li>
+          <li>Arka plan görevlisi (BackgroundService) ve her tur için scope</li>
+          <li><code>FOR UPDATE SKIP LOCKED</code>: çok kopyada çakışmasız paylaşım</li>
+          <li>Outbox kaybı çözer, tekrarı çözmez: en az bir kez</li>
+          <li>Kısmi indeks, <code>jsonb</code>, bedeli ~1 sn gecikme</li>
         </ul>
       </div>
       <div>
-        <h3>Ölçüm dersleri</h3>
-<pre class="code">"işlerken öldürdüm" → iş çoktan bitmişti
-  → "KYC başladı" logunu görünce öldür
-logs --since (Z'siz) → yerel saat, 2 sa kayma
-kill sonrası tüketici "1" → broker geç fark eder
-healthcheck ping → yönetim API'si henüz kapalı
-  → check_port_connectivity</pre>
-        <p class="muted" style="font-size:.92rem">Sıradaki adım 1.2: transactional outbox ile dual write'ı kapatmak.</p>
+        <h3>Ölçüm dersi (yine)</h3>
+<pre class="code">"28 başlangıç, 27 farklı başvuru"
+  → iki sayı iki ayrı anda okunmuş,
+    arada yeni iş başlamış
+tek okumadan: 40 başladı, 40 farklı,
+              40 tamamlandı</pre>
+        <p class="muted" style="font-size:.92rem">Sıradaki adım 1.3: KYC sonucunun Onboarding'e dönmesi, idempotent alıcı, retry ve dead-letter.</p>
       </div>
     </div>
   </section>
@@ -225,7 +222,7 @@ healthcheck ping → yönetim API'si henüz kapalı
     </div>
     <ol class="road">
       <li class="done" data-n="0"><div class="row"><h3>Temel</h3><span class="chip ok">Tamamlandı</span></div><p>0.1 iskelet ve Docker ✓ · 0.2 Onboarding servisi ve Dockerfile ✓ · 0.3 PostgreSQL'e kalıcılık ✓ · 0.4 Customer servisi ve servisler arası HTTP ✓ · 0.5 Dayanıklılık: zaman aşımı, retry, devre kesici ✓</p></li>
-      <li class="active" data-n="1"><div class="row"><h3>Mesajlaşma</h3><span class="chip part">Sürüyor · 1.1 bitti</span></div><p>1.1 RabbitMQ ile KYC komutu ✓ · 1.2 Transactional outbox · 1.3 KYC sonucu, retry ve dead-letter · 1.4 Kafka ile olaylar ve Customer'ın kendi kopyası</p></li>
+      <li class="active" data-n="1"><div class="row"><h3>Mesajlaşma</h3><span class="chip part">Sürüyor · 1.2 bitti</span></div><p>1.1 RabbitMQ ile KYC komutu ✓ · 1.2 Transactional outbox ✓ · 1.3 KYC sonucu, retry ve dead-letter · 1.4 Kafka ile olaylar ve Customer'ın kendi kopyası</p></li>
       <li data-n="2"><div class="row"><h3>Redis</h3></div><p>Idempotency, Müşteri 360 için cache-aside, TTL'li OTP.</p></li>
       <li data-n="3"><div class="row"><h3>Güvenlik</h3></div><p>Keycloak, JWT, roller, kaynak bazlı yetki, servisler arası kimlik, secret yönetimi, PII.</p></li>
       <li data-n="4"><div class="row"><h3>BFF ve rate limiting</h3></div><p>Mobile BFF ve Branch BFF, oturum Redis'te, kullanıcı ve IP bazlı limitler.</p></li>
@@ -263,6 +260,8 @@ healthcheck ping → yönetim API'si henüz kapalı
       <div class="term"><b>Manuel ack</b><p>Onay işi bitince verilir; işlerken çöken işçinin mesajı kaybolmaz.</p></div>
       <div class="term"><b>At-least-once</b><p>Mesaj birden çok kez gelebilir; alıcı idempotent olmalı.</p></div>
       <div class="term"><b>Dual write</b><p>İki sisteme ayrı ayrı yazmak tek işlem değildir; biri başarısız olabilir.</p></div>
+      <div class="term"><b>Transactional outbox</b><p>Mesajı iş verisiyle aynı veritabanına, aynı transaction'da yaz; ayrı bir görevli sonra taşısın.</p></div>
+      <div class="term"><b>SKIP LOCKED</b><p>Kilitli satırı bekleme, atla: birden çok görevli aynı işi almaz.</p></div>
       <div class="term"><b>Race condition</b><p>"Bak, yoksa ekle" aynı anda iki kez geçer. Kuralı veritabanı uygulamalı.</p></div>
     </div>
   </section>
@@ -306,7 +305,8 @@ healthcheck ping → yönetim API'si henüz kapalı
           <tr><td>2026-10-16</td><td><b>Adım 0.3</b> · <span class="mono">0f7a848</span></td><td>Servise özel DB ve kullanıcı, idempotent init işi, EF Core ve migration bundle, depends_on zinciri, liveness/readiness. Npgsql'in Kerberos log gürültüsü bağlantı ayarıyla kapatıldı. EF Core 10.0.13 üç günlük olduğu için 10.0.12 seçildi. Sorular: yanıtlar birlikte yazıldı; "Customer veriyi nasıl alacak?" sorusu doğru yanıtlandı.</td></tr>
           <tr><td>2026-10-16</td><td><b>Adım 0.4</b> · <span class="mono">a43c9d6</span></td><td>Customer servisi, typed HttpClient, Müşteri 360. Onboarding kapalıyken 4 sn, donmuşken 100 sn sonra 500. Readiness ve depends_on'da başka servis yok. Unique index ile race'te tek 201. Init betiğinin hata yolunda 0 ile çıktığı bulundu ve düzeltildi. Sorular: yanıtlar birlikte yazıldı.</td></tr>
           <tr><td>2026-10-16</td><td><b>Adım 0.5</b> · <span class="mono">94df25a</span></td><td>Resilience hattı (Polly): 100 sn'lik bekleme 2,5 sn'ye, açık devrede 8 ms'ye indi. Kısmi cevapta null/boş liste ayrımı. Soğuk başlangıç bulgusu. Aşama 0 tamamlandı. Sorular: yanıtlar birlikte yazıldı.</td></tr>
-          <tr><td>2026-10-16</td><td><b>Adım 1.1</b> · <span class="mono">661c5a5</span></td><td>RabbitMQ 4.3.5, init işiyle topoloji ve en az yetkili kullanıcılar, Compliance işçisi. Birikme, iki işçi, çökme sonrası tekrar teslim kanıtlandı. RabbitMQ kapalıyken dual write gösterildi. Dört ölçüm hatası yakalanıp düzeltildi.</td></tr>
+          <tr><td>2026-10-16</td><td><b>Adım 1.1</b> · <span class="mono">661c5a5</span></td><td>RabbitMQ 4.3.5, init işiyle topoloji ve en az yetkili kullanıcılar, Compliance işçisi. Birikme, iki işçi, çökme sonrası tekrar teslim kanıtlandı. RabbitMQ kapalıyken dual write gösterildi. Dört ölçüm hatası yakalanıp düzeltildi. Ardından sade şube özeti ve istemci kanalları konuşuldu; Kod Haritası sayfası eklendi.</td></tr>
+          <tr><td>2026-10-16</td><td><b>Adım 1.2</b> · <span class="mono">46d1cb6</span></td><td>Transactional outbox ve OutboxRelay. RabbitMQ kapalıyken 201 ve not bekledi; iki görevliyle 40 başvuru tam bir kez işlendi. Rehbere sade şube resmi eklendi.</td></tr>
         </tbody>
       </table>
     </div>
