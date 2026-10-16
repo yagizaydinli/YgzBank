@@ -100,7 +100,7 @@ public static class ApplicationEndpoints
             Email: request.Email!.Trim().ToLowerInvariant(),
             Phone: request.Phone!.Trim(),
             Channel: request.Channel!,
-            Status: "Submitted",
+            Status: ApplicationStatuses.Submitted,
             CreatedAt: DateTimeOffset.UtcNow);
 
         // 3) KYC kontrolünü isteyen notu HAZIRLA (henüz göndermiyoruz).

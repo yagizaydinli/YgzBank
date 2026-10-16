@@ -36,6 +36,21 @@ public interface IApplicationStore
     // Bir TCKN'ye ait başvuruları en yeniden eskiye doğru döner (en fazla "limit" kadar).
     Task<IReadOnlyList<OnboardingApplication>> FindByNationalIdAsync(
         string nationalId, int limit, CancellationToken cancellationToken);
+
+    // KYC sonucunu uygular: başvuru Submitted ise durumunu newStatus yapar. (1.3)
+    Task<KycResultApplication> ApplyKycResultAsync(
+        Guid applicationId, string newStatus, CancellationToken cancellationToken);
+}
+
+// ApplyKycResultAsync'in sonucu.
+public enum KycResultApplication
+{
+    // Durum güncellendi (ilk kez geldi).
+    Applied,
+    // Başvuru zaten Submitted değil: bu sonuç daha önce uygulanmış (tekrar gelen mesaj).
+    AlreadyApplied,
+    // Böyle bir başvuru yok.
+    NotFound,
 }
 
 // -----------------------------------------------------------------------------
@@ -91,4 +106,35 @@ public sealed class EfApplicationStore(OnboardingDbContext dbContext) : IApplica
             // servisi ve ağı yormasın.
             .Take(limit)
             .ToListAsync(cancellationToken);
+
+    public async Task<KycResultApplication> ApplyKycResultAsync(
+        Guid applicationId, string newStatus, CancellationToken cancellationToken)
+    {
+        // KOŞULLU GÜNCELLEME: tek bir SQL komutu.
+        //   UPDATE applications SET status = @newStatus
+        //   WHERE id = @id AND status = 'Submitted'
+        //
+        // Neden "önce oku, sonra değiştir, sonra kaydet" değil? Aynı sonuç iki
+        // kez neredeyse aynı anda gelirse ikisi de "Submitted" okur ve ikisi de
+        // günceller (race condition, 0.4'teki müşteri kaydına benzer). Koşul
+        // veritabanının içinde, tek komutta kontrol edildiği için iki komuttan
+        // yalnız BİRİ satırı günceller; öteki "0 satır etkilendi" alır.
+        //
+        // ExecuteUpdateAsync değişikliği EF'in takip listesine almadan doğrudan
+        // veritabanında yapar ve etkilenen satır sayısını döner.
+        var affected = await dbContext.Applications
+            .Where(a => a.Id == applicationId && a.Status == ApplicationStatuses.Submitted)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(a => a.Status, newStatus), cancellationToken);
+
+        if (affected == 1)
+        {
+            return KycResultApplication.Applied;
+        }
+
+        // Hiç satır güncellenmediyse iki ihtimal var: başvuru yok ya da zaten
+        // Submitted değil (bu sonuç daha önce uygulanmış). Hangisi olduğunu
+        // ayırt etmek için bir kez daha bakıyoruz.
+        var exists = await dbContext.Applications.AnyAsync(a => a.Id == applicationId, cancellationToken);
+        return exists ? KycResultApplication.AlreadyApplied : KycResultApplication.NotFound;
+    }
 }

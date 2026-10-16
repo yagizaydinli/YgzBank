@@ -757,6 +757,103 @@ docker compose logs compliance --tail 5
 4. Outbox'ın bedeli ne? Neyi kazandık, neyi verdik?
 5. Kısmi indeks (`WHERE sent_at IS NULL`) neden normal indeksten daha uygun?
 
-### Sıradaki adım (1.3)
+---
 
-KYC sonucunun Onboarding'e geri dönmesi: Compliance sonucu (Passed/Rejected) bir **sonuç mesajıyla** geri bildirecek, Onboarding başvurunun durumunu güncelleyecek. Aynı mesaj iki kez gelirse durumun bozulmaması (idempotent alıcı), sürekli başarısız olan mesajlar için yeniden deneme ve **dead-letter** kuyruğu.
+## Aşama 1 · Adım 1.3: KYC sonucunun geri dönmesi
+
+> Plan değişikliği: Önceki planda 1.3'te üç konu vardı. Daha sade olsun diye bölündü: **1.3** sonucun geri dönmesi ve tekrar gelen sonuç, **1.4** yeniden deneme ve dead-letter, **1.5** Kafka.
+
+### Sade hâli
+
+Kontrol odası işini bitirince başvuru masasına **ters yönde** bir not bırakıyor: "şu başvurunun sonucu: geçti / geçmedi". Başvuru masasının ikinci görevlisi notu alıp dolaptaki başvurunun durumunu güncelliyor.
+
+```
+Başvuru masası ──"kontrol et"──> not kutusu ──> Kontrol odası
+      ↑                                              │
+      └──── görevli 2 <── not kutusu <──"sonuç: geçti"┘
+```
+
+Tek kural: **aynı sonuç notu iki kez gelebilir**, ikincisi hiçbir şeyi bozmamalı. Başvuru masası bunu basit bir kuralla sağlıyor: "Yalnız henüz sonucu gelmemiş (`Submitted`) bir başvurunun durumunu değiştiririm."
+
+### Ne yaptık
+
+| Dosya | Görevi |
+|---|---|
+| `infra/rabbitmq/init.sh` | Ters yön: `ygzbank.onboarding` exchange'i, `onboarding.kyc-result` kuyruğu; yetkiler iki yönü kapsıyor |
+| `Compliance/Kyc/KycCompleted.cs` | Sonuç mesajı (`kyc.completed.v1`): başvuru kimliği, sonuç, zaman. Kişisel veri yok |
+| `Compliance/Kyc/KycCheckConsumer.cs` | Önce sonucu gönder, **sonra** komutu onayla; sonucun kimliği komutun kimliğinden türetiliyor |
+| `Onboarding/Applications/OnboardingApplication.cs` | `ApplicationStatuses`: `Submitted` → `KycPassed` / `KycRejected` |
+| `Onboarding/Applications/ApplicationStore.cs` | `ApplyKycResultAsync`: koşullu tek `UPDATE` |
+| `Onboarding/Messaging/KycResultConsumer.cs` | İkinci görevli: sonuçları alır, uygular, tekrarı yok sayar |
+| `Onboarding/Messaging/RabbitMqConnectionFactory.cs` | Bağlantı ayarları tek yerde (gönderen ve okuyan ayrı bağlantı) |
+
+### Denemede ne gördük
+
+| Senaryo | Sonuç |
+|---|---|
+| Normal | Başvuru önce `Submitted`; birkaç saniye sonra `KycPassed` (TCKN 9 ile başlayan: `KycRejected`) |
+| Aynı başvuruya 4 sonuç: elle `Passed`, aynısı tekrar, çelişen `Rejected`, Compliance'ın gerçek sonucu | **Yalnız ilki uygulandı**; diğer üçü "zaten uygulanmış" diye yok sayıldı |
+
+### Kavramlar
+
+**Neden önce sonucu gönder, sonra onayla?** Compliance'ın iki işi var: sonucu göndermek ve komutu onaylamak (ack). Hangi sırayla?
+- **Önce onay, sonra sonuç:** Onaydan sonra çökerse komut silinmiştir, sonuç hiç gitmez. Başvuru sonsuza dek `Submitted` kalır. **Kayıp.**
+- **Önce sonuç, sonra onay:** Sonuçtan sonra çökerse komut geri gelir, KYC tekrar yapılır, sonuç **ikinci kez** gider. **Tekrar** var, ama kayıp yok.
+
+Tekrarı çözmek kaybı çözmekten çok daha kolay. Dağıtık sistemlerde genel kural: **"en fazla bir kez" yerine "en az bir kez" seç, tekrarı alıcıda çöz.**
+
+**Compliance neden outbox kullanmıyor?** Veritabanı yok. Ama gerek de yok: gelen komut, onaylanana kadar kuyrukta duruyor. Yani komutun kendisi bir "giden kutusu" gibi davranıyor: iş bitmeden silinmiyor.
+
+**İdempotent alıcı.** Aynı mesajı bir kez ya da on kez işlemek **aynı sonucu** vermeli. Onboarding bunu durum kuralıyla sağlıyor:
+
+```sql
+UPDATE applications SET status = 'KycPassed'
+WHERE id = @id AND status = 'Submitted'
+```
+
+İlk sonuç 1 satırı günceller. Sonrakiler 0 satır günceller, çünkü başvuru artık `Submitted` değil. Kod "0 satır" görünce bunun bir tekrar olduğunu anlıyor, yok sayıyor ve mesajı **onaylıyor**. Onaylamasaydı mesaj sonsuza dek geri gelirdi.
+
+**Neden tek komut, "oku-değiştir-kaydet" değil?** İki tekrar mesaj aynı anda gelirse ikisi de "Submitted" okur ve ikisi de günceller (race condition). Koşul veritabanının içinde, tek bir komutta kontrol edildiği için yalnız biri kazanır. 0.4'teki benzersiz indeks dersinin aynısı: **kuralı veritabanı uygulasın.**
+
+**Deterministik mesaj kimliği.** Compliance, sonucun kimliğini rastgele değil, onu doğuran komutun kimliğinden türetiyor (`kyc-result:<komut kimliği>`). Aynı komut iki kez işlenirse iki sonucun kimliği de aynı oluyor; loglarda tekrar hemen görülüyor. Doğal bir durum kuralı olmayan işlerde bu kimlik bir **inbox** tablosunda tutulur: işlenen her mesajın kimliği iş verisiyle aynı transaction'da kaydedilir, aynı kimlik ikinci kez gelirse atlanır. Bizde durum kuralı yettiği için ayrı tablo eklemedik.
+
+**İlk gelen kazanır (bilinçli bir seçim).** Denemede çelişen bir sonuç (`Rejected`) da yok sayıldı. Gerçek hayatta bu bir karar konusudur: KYC sonucu sonradan değişebilir mi (ör. itiraz, manuel inceleme)? Değişebilirse durum makinesine yeni geçişler (`KycPassed` → `ManualReview`) eklenir. Şimdilik "bir başvurunun tek bir KYC sonucu olur" kuralıyla ilerliyoruz.
+
+**Sonuç mesajında kişisel veri yok.** Onboarding başvuruyu kimliğinden buluyor; TCKN ve ad soyadı geri göndermeye gerek yok. Gerekmeyen veri gönderilmez.
+
+**Ayrı bağlantı, ayrı kanal.** Onboarding'de gönderen (OutboxRelay) ve okuyan (KycResultConsumer) ayrı bağlantı kullanıyor. Compliance'ta okuma ve sonucu gönderme ayrı kanallarda. RabbitMQ çok hızlı gönderen bir bağlantıyı yavaşlatabilir; aynı bağlantıdaki okuma da yavaşlamasın.
+
+### Dene
+
+```powershell
+docker compose up -d --build onboarding compliance
+
+# Bir başvuru gönder; durumu hemen ve birkaç saniye sonra sorgula
+$json = '{"firstName":"Ayşe","lastName":"Yılmaz","nationalId":"10000000146","email":"ayse@ornek.com","phone":"5321234567","channel":"MOBILE"}'
+$b = Invoke-RestMethod -Method Post http://127.0.0.1:5101/api/v1/applications -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json))
+(Invoke-RestMethod "http://127.0.0.1:5101/api/v1/applications/$($b.id)").status   # Submitted
+Start-Sleep 6
+(Invoke-RestMethod "http://127.0.0.1:5101/api/v1/applications/$($b.id)").status   # KycPassed
+
+# Onboarding'in sonuç görevlisinin logu
+docker compose logs onboarding --tail 10 | Select-String "KYC sonucu"
+
+# Tekrar gelen sonucu kendin dene: RabbitMQ yönetim arayüzü (http://127.0.0.1:15672)
+# Exchanges > ygzbank.onboarding > Publish message
+#   Routing key: kyc.completed
+#   Properties:  type = kyc.completed.v1   message_id = deneme-1
+#   Payload:     {"applicationId":"<başvuru id>","outcome":"Rejected","checkedAt":"2026-10-17T10:00:00Z"}
+# Logda "zaten uygulanmış ... yok sayıldı" görmelisin; durum değişmez.
+```
+
+### Kendi cümlelerinle anlat
+
+1. Compliance neden önce sonucu gönderip sonra komutu onaylıyor? Ters sırada ne kaybedilirdi?
+2. "İdempotent alıcı" ne demek? Onboarding bunu nasıl sağlıyor?
+3. Tekrar gelen bir sonuç mesajını Onboarding neden reddetmiyor da onaylıyor?
+4. Durum güncellemesi neden "önce oku, sonra kaydet" yerine tek bir koşullu `UPDATE` ile yapılıyor?
+5. Sonuç mesajının kimliğini neden rastgele değil de komutun kimliğinden türetiyoruz?
+
+### Sıradaki adım (1.4)
+
+Sürekli başarısız olan mesajlar. Şu an bozuk bir not doğrudan atılıyor (kayboluyor), geçici hatada ise not hemen ve sınırsıza yakın kez tekrar deneniyor. 1.4'te bekleyerek yeniden deneme ve işlenemeyen notların incelenmek üzere ayrıldığı **dead-letter** kuyruğu gelecek.

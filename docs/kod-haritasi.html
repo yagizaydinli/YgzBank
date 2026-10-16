@@ -106,7 +106,7 @@ html{scroll-behavior:smooth}
 
 <div class="wrap">
   <header class="hero">
-    <div class="eyebrow">YgzBank · Aşama 1.2'ye kadar · 16.10.2026</div>
+    <div class="eyebrow">YgzBank · Aşama 1.3'e kadar · 17.10.2026</div>
     <h1>Kod Haritası</h1>
     <p class="lede">Önce sade özet: şube benzetmesiyle kim ne yapıyor. Ayrıntıya inmek istediğinde aşağıda her akışın sınıf ve metot düzeyinde şeması ve tüm sınıfların kataloğu var.</p>
     <div class="legend"><span class="tag ob">Onboarding</span><span class="tag cu">Customer</span><span class="tag co">Compliance</span><span class="tag inf">Altyapı</span></div>
@@ -120,6 +120,7 @@ html{scroll-behavior:smooth}
       <li><a href="#akis-basvuru">Başvuru</a></li>
       <li><a href="#akis-gorevli">Görevli</a></li>
       <li><a href="#akis-kyc">KYC</a></li>
+      <li><a href="#akis-sonuc">KYC sonucu</a></li>
       <li><a href="#akis-musteri">Müşteri kaydı</a></li>
       <li><a href="#akis-360">Müşteri 360</a></li>
       <li><a href="#katalog">Sınıf kataloğu</a></li>
@@ -147,13 +148,15 @@ html{scroll-behavior:smooth}
             <tr><td>Not kutusuna not bırakmak, beklememek</td><td>RabbitMQ</td></tr>
             <tr><td>Dolaptaki "giden kutusu" çekmecesi</td><td>outbox_messages tablosu</td></tr>
             <tr><td>Çekmecedeki notları kutuya taşıyan görevli</td><td>OutboxRelay</td></tr>
+            <tr><td>Gelen sonuç notlarını işleyen ikinci görevli</td><td>KycResultConsumer</td></tr>
           </tbody>
         </table>
       </div>
       <div style="display:grid;gap:10px;align-content:start;min-width:0">
         <p><b>1. Başvuru.</b> Başvuru masası formu kontrol eder, başvuruyu ve "bu kişiyi kontrol et" notunu <b>aynı anda</b> dolaba koyar, müşteriye hemen "alındı" der.</p>
         <p><b>2. Görevli.</b> Her saniye çekmeceye bakar, gönderilmemiş notları not kutusuna taşır. Kutu bozuksa not çekmecede bekler.</p>
-        <p><b>3. Kontrol.</b> Kontrol odası notu alır, kimliği kontrol eder (2-3 sn), bitince "tamam" der. Bitirmeden düşerse not kutuya geri döner.</p>
+        <p><b>3. Kontrol.</b> Kontrol odası notu alır, kimliği kontrol eder (2-3 sn), sonucu başvuru masasına <b>ters yönde not</b> olarak bırakır, sonra "tamam" der. Bitirmeden düşerse not kutuya geri döner.</p>
+        <p><b>3b. Sonuç.</b> Başvuru masasının ikinci görevlisi sonuç notunu alır, başvuruyu <code>KycPassed</code> ya da <code>KycRejected</code> yapar. Aynı sonuç ikinci kez gelirse yok sayar.</p>
         <p><b>4. Müşteri kaydı.</b> Müşteri masası formu kontrol eder ve dolaba koyar; aynı TCKN varsa "zaten kayıtlı" der.</p>
         <p><b>5. Müşteri 360.</b> Müşteri masası kendi dolabından müşteriyi bulur, başvuru masasını <b>arar</b>. Cevap 3 sn içinde gelmezse "başvurular şu an görünmüyor" der, ekran çökmez.</p>
       </div>
@@ -179,6 +182,7 @@ flowchart LR
     OB_VAL[ApplicationValidator<br/>NationalIdValidator]
     OB_ST[EfApplicationStore]
     OB_REL[OutboxRelay<br/>arka plan görevlisi]
+    OB_RES[KycResultConsumer<br/>sonuç görevlisi]
     OB_PUB[RabbitMqPublisher]
     OB_EP --> OB_VAL
     OB_EP --> OB_ST
@@ -203,7 +207,7 @@ flowchart LR
 
   PG_OB[(PostgreSQL<br/>onboarding DB)]
   PG_CU[(PostgreSQL<br/>customer DB)]
-  RMQ[[RabbitMQ<br/>ygzbank.compliance → compliance.kyc-check]]
+  RMQ[[RabbitMQ<br/>compliance.kyc-check<br/>onboarding.kyc-result]]
 
   SEN -->|HTTP| OB_EP
   SEN -->|HTTP| CU_EP
@@ -213,12 +217,15 @@ flowchart LR
   CU_CL ==>|"HTTP POST /applications/search"| OB_EP
   OB_PUB -.->|"kyc.check.v1 (asenkron)"| RMQ
   RMQ -.->|teslim + ack| CO_CON
+  CO_CON -.->|"kyc.completed.v1"| RMQ
+  RMQ -.->|"sonuç"| OB_RES
+  OB_RES -->|"koşullu UPDATE"| PG_OB
 
   classDef ob fill:#e1efec,stroke:#0d6b63,color:#14211f;
   classDef cu fill:#e8ecf4,stroke:#4a5b78,color:#14211f;
   classDef co fill:#fbefd9,stroke:#9a5b00,color:#14211f;
   classDef inf fill:#eef2f1,stroke:#5b6b68,color:#14211f;
-  class OB_EP,OB_VAL,OB_ST,OB_REL,OB_PUB ob;
+  class OB_EP,OB_VAL,OB_ST,OB_REL,OB_RES,OB_PUB ob;
   class CU_EP,CU_ST,CU_CL cu;
   class CO_CON,CO_VER co;
   class PG_OB,PG_CU,RMQ,SEN inf;
@@ -261,6 +268,7 @@ flowchart LR
           <tr><td><span class="tag ob">Onboarding</span></td><td><code>IApplicationStore → EfApplicationStore</code></td><td>Scoped</td><td>DbContext ile aynı ömür; veri nesnede değil veritabanında</td></tr>
           <tr><td><span class="tag ob">Onboarding</span></td><td><code>RabbitMqPublisher</code></td><td>Singleton</td><td>İçindeki RabbitMQ bağlantısı pahalı; uygulama boyunca tek bağlantı</td></tr>
           <tr><td><span class="tag ob">Onboarding</span></td><td><code>AddHostedService&lt;OutboxRelay&gt;</code></td><td>Host ömrü</td><td>Arka plan görevlisi; her tur için kendi scope'unu ve DbContext'ini açar</td></tr>
+          <tr><td><span class="tag ob">Onboarding</span></td><td><code>AddHostedService&lt;KycResultConsumer&gt;</code></td><td>Host ömrü</td><td>Sonuç görevlisi; kendi RabbitMQ bağlantısı, her mesaj için kendi scope'u</td></tr>
           <tr><td><span class="tag ob">Onboarding</span></td><td><code>AddHealthChecks().AddDbContextCheck</code></td><td>—</td><td><code>/health/ready</code> veritabanına bakar, <code>/health/live</code> hiçbir şeye</td></tr>
           <tr><td><span class="tag cu">Customer</span></td><td><code>AddDbContext&lt;CustomerDbContext&gt;</code>, <code>ICustomerStore → EfCustomerStore</code></td><td>Scoped</td><td>Onboarding ile aynı gerekçe</td></tr>
           <tr><td><span class="tag cu">Customer</span></td><td><code>AddHttpClient&lt;OnboardingClient&gt;().AddOnboardingResilience()</code></td><td>Transient (fabrikadan)</td><td>HttpClient'ı IHttpClientFactory üretir ve bağlantı havuzunu yönetir; dayanıklılık hattı her çağrıyı sarar</td></tr>
@@ -401,8 +409,10 @@ sequenceDiagram
     C->>V: VerifyAsync(request)
     Note over V: 1,5-3 sn bekler (taklit nüfus sorgusu), TCKN 9 ile başlıyorsa Rejected
     V-->>C: Passed / Rejected
-    C->>C: LogInformation KYC tamamlandı
-    C->>MQ: BasicAckAsync, mesaj artık silinebilir
+    C->>MQ: PublishResultAsync, kyc.completed.v1 (ayrı kanal, confirm)
+    Note over C,MQ: Önce sonuç, SONRA ack. Arada çökme olursa sonuç tekrar gider (kayıp yok)
+    C->>C: LogInformation KYC tamamlandı, sonuç gönderildi
+    C->>MQ: BasicAckAsync, komut artık silinebilir
   end
   opt işlerken hata ya da kapanış
     C->>MQ: BasicNackAsync(requeue true), mesaj kuyruğa döner
@@ -420,8 +430,58 @@ sequenceDiagram
           <tr><td class="n">6</td><td class="who"><code>HandleAsync</code></td><td>Her mesaj için çalışır. Önce <code>Type</code> başlığını, sonra JSON'u kontrol eder.</td></tr>
           <tr><td class="n">7</td><td class="who"><code>BasicNackAsync(requeue: false)</code></td><td>İşlenemez mesaj sonsuz döngüye girmesin diye kuyruktan çıkarılır. Şu an kaybolur; 1.3'te dead-letter kuyruğuna gidecek.</td></tr>
           <tr><td class="n">9-10</td><td class="who"><code>KycVerifier.VerifyAsync</code></td><td>Yavaş dış servisi taklit eder. Gerçekte nüfus kayıt sistemine sorgu olur.</td></tr>
-          <tr><td class="n">12</td><td class="who"><code>BasicAckAsync</code></td><td>İş bitti onayı. Bu satıra gelmeden işçi ölürse mesaj başka işçiye ya da yeniden açılınca aynı işçiye <code>Redelivered = true</code> ile tekrar gelir (at-least-once).</td></tr>
+          <tr><td class="n">11</td><td class="who"><code>PublishResultAsync</code></td><td>Sonucu <code>ygzbank.onboarding</code>'a bırakır (1.3). Mesaj kimliği komutun kimliğinden türetilir: <code>kyc-result:&lt;komut id&gt;</code>. Tekrar işlenen komutun sonucu aynı kimlikle gider.</td></tr>
+          <tr><td class="n">14</td><td class="who"><code>BasicAckAsync</code></td><td>İş bitti onayı. Bu satıra gelmeden işçi ölürse mesaj başka işçiye ya da yeniden açılınca aynı işçiye <code>Redelivered = true</code> ile tekrar gelir (at-least-once).</td></tr>
           <tr><td class="n">13</td><td class="who"><code>BasicNackAsync(requeue: true)</code></td><td>Beklenmeyen hatada mesaj geri konur. Quorum kuyruk aynı mesajı en fazla 20 kez dener.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- AKIŞ SONUÇ -->
+  <section id="akis-sonuc">
+    <div class="sec-head">
+      <div class="eyebrow">onboarding.kyc-result kuyruğu · Onboarding</div>
+      <h2>Akış 2b: KYC sonucunun uygulanması</h2>
+      <p class="muted">Aynı sonuç birden çok kez gelebilir; yalnız ilki uygulanır.</p>
+    </div>
+    <div class="diagram">
+<pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant MQ as RabbitMQ
+  participant K as KycResultConsumer
+  participant ST as EfApplicationStore
+  participant DB as PostgreSQL
+  MQ->>K: ReceivedAsync → HandleAsync(kyc.completed.v1)
+  alt tip ya da sonuç tanınmıyor
+    K->>MQ: BasicNackAsync(requeue false)
+  else geçerli
+    K->>K: Outcome → KycPassed / KycRejected
+    K->>ST: ApplyKycResultAsync(applicationId, yeniDurum)
+    ST->>DB: UPDATE ... WHERE id = @id AND status = 'Submitted'
+    alt 1 satır güncellendi
+      ST-->>K: Applied
+      K->>K: Log: uygulandı
+    else 0 satır, başvuru var
+      ST-->>K: AlreadyApplied
+      K->>K: Log: tekrar gelen mesaj yok sayıldı
+    else başvuru yok
+      ST-->>K: NotFound
+      K->>K: Log: hata
+    end
+    K->>MQ: BasicAckAsync (tekrar da onaylanır, yoksa sonsuza dek döner)
+  end
+</pre>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>#</th><th>Kim</th><th>Ne yapıyor, neden</th></tr></thead>
+        <tbody>
+          <tr><td class="n">1</td><td class="who"><code>HandleAsync</code></td><td>Tip <code>kyc.completed.v1</code> mi, JSON okunuyor mu, sonuç <code>Passed</code>/<code>Rejected</code> mı? Değilse işlenemez mesaj olarak reddedilir.</td></tr>
+          <tr><td class="n">4-5</td><td class="who"><code>ApplyKycResultAsync</code></td><td>Koşullu tek <code>UPDATE</code> (<code>ExecuteUpdateAsync</code>). Koşul veritabanında kontrol edildiği için aynı anda gelen iki tekrardan yalnız biri günceller.</td></tr>
+          <tr><td class="n">6-10</td><td class="who"><code>KycResultApplication</code></td><td><code>Applied</code>: ilk kez. <code>AlreadyApplied</code>: tekrar; hata değil, beklenen bir durum. <code>NotFound</code>: outbox sayesinde olmaması gerekir.</td></tr>
+          <tr><td class="n">14</td><td class="who"><code>BasicAckAsync</code></td><td>Tekrar gelen mesaj da onaylanır. Denemede 4 sonuçtan (aynısı, çelişeni, gerçek olanı) yalnız ilki uygulandı.</td></tr>
         </tbody>
       </table>
     </div>
@@ -576,7 +636,7 @@ sequenceDiagram
           </div>
           <div class="cls ob">
             <div class="cls-head"><h4>OnboardingApplication</h4><span class="path">Applications/OnboardingApplication.cs</span></div>
-            <p>Başvurunun iç modeli (immutable record). Dışarıya doğrudan verilmez.</p>
+            <p>Başvurunun iç modeli (immutable record). Dışarıya doğrudan verilmez. Durumlar <code>ApplicationStatuses</code>'ta: <code>Submitted</code> → <code>KycPassed</code> / <code>KycRejected</code>.</p>
           </div>
           <div class="cls ob">
             <div class="cls-head"><h4>IApplicationStore · EfApplicationStore</h4><span class="path">Applications/ApplicationStore.cs</span></div>
@@ -584,6 +644,7 @@ sequenceDiagram
               <dt>AddAsync</dt><dd>Başvuru + giden kutusu notlarını ekler, tek <code>SaveChangesAsync</code> → iki <code>INSERT</code>, tek transaction.</dd>
               <dt>FindAsync</dt><dd><code>AsNoTracking</code> + <code>FirstOrDefaultAsync</code> → <code>SELECT … WHERE id = @p</code>.</dd>
               <dt>FindByNationalIdAsync</dt><dd>TCKN'ye göre, yeniden eskiye, <code>Take(limit)</code>. İndeks kullanır.</dd>
+              <dt>ApplyKycResultAsync</dt><dd>Yalnız <code>Submitted</code> ise durumu günceller (koşullu tek <code>UPDATE</code>); <code>Applied</code> / <code>AlreadyApplied</code> / <code>NotFound</code> döner.</dd>
             </dl>
           </div>
           <div class="cls ob">
@@ -612,6 +673,21 @@ sequenceDiagram
             <dl class="methods">
               <dt>ExecuteAsync</dt><dd>Her saniye bir tur; hatada durmaz.</dd>
               <dt>RelayBatchAsync</dt><dd>Kendi scope'u ve transaction'ı ile en eski 20 bekleyen notu <code>FOR UPDATE SKIP LOCKED</code> alır, gönderir, işaretler, commit eder.</dd>
+            </dl>
+          </div>
+          <div class="cls ob">
+            <div class="cls-head"><h4>KycResultConsumer · KycCompleted</h4><span class="path">Messaging/</span></div>
+            <p>Sonuç görevlisi (BackgroundService). (Akış 2b)</p>
+            <dl class="methods">
+              <dt>ExecuteAsync</dt><dd>Kendi bağlantısıyla <code>onboarding.kyc-result</code>'ı dinler (prefetch 10).</dd>
+              <dt>HandleAsync</dt><dd>Sonucu duruma çevirir, <code>ApplyKycResultAsync</code>'i çağırır, tekrarı yok sayar, onaylar.</dd>
+              <dt>KycCompleted</dt><dd>Gelen sonucun tanımı (<code>kyc.completed.v1</code>); Compliance'takinin bağımsız kopyası.</dd>
+            </dl>
+          </div>
+          <div class="cls ob">
+            <div class="cls-head"><h4>RabbitMqConnectionFactory</h4><span class="path">Messaging/RabbitMqConnectionFactory.cs</span></div>
+            <dl class="methods">
+              <dt>Create</dt><dd>Bağlantı ayarlarını yapılandırmadan kurar; gönderen ve okuyan aynı ayarları kullanır ama ayrı bağlantı açar.</dd>
             </dl>
           </div>
           <div class="cls ob">
@@ -691,7 +767,8 @@ sequenceDiagram
             <div class="cls-head"><h4>KycCheckConsumer</h4><span class="path">Kyc/KycCheckConsumer.cs</span></div>
             <dl class="methods">
               <dt>ExecuteAsync</dt><dd>Bağlan, kanal aç, prefetch 1, kuyruğu dinle, kapanana kadar bekle. (Akış 2)</dd>
-              <dt>HandleAsync</dt><dd>Tek mesaj: tip ve JSON kontrolü, <code>VerifyAsync</code>, sonuç logu, ack; hatada nack.</dd>
+              <dt>HandleAsync</dt><dd>Tek mesaj: tip ve JSON kontrolü, <code>VerifyAsync</code>, sonucu gönder, ack; hatada nack.</dd>
+              <dt>PublishResultAsync</dt><dd>Sonucu ayrı, confirm açık kanaldan <code>ygzbank.onboarding</code>'a bırakır; kimlik <code>kyc-result:&lt;komut id&gt;</code>.</dd>
               <dt>ConnectWithRetryAsync</dt><dd>RabbitMQ'ya bağlanana kadar 3 sn arayla dener.</dd>
             </dl>
           </div>
@@ -700,6 +777,10 @@ sequenceDiagram
             <dl class="methods">
               <dt>VerifyAsync</dt><dd>1,5-3 sn bekler; TCKN 9 ile başlıyorsa <code>Rejected</code>, değilse <code>Passed</code>. Taklit.</dd>
             </dl>
+          </div>
+          <div class="cls co">
+            <div class="cls-head"><h4>KycCompleted</h4><span class="path">Kyc/KycCompleted.cs</span></div>
+            <p>Onboarding'e giden sonuç: başvuru kimliği, <code>Passed</code>/<code>Rejected</code>, zaman. Kişisel veri yok.</p>
           </div>
           <div class="cls co">
             <div class="cls-head"><h4>KycCheckRequested</h4><span class="path">Kyc/KycCheckRequested.cs</span></div>
@@ -738,12 +819,13 @@ sequenceDiagram
           <tr><td class="mono">onboarding.outbox_messages</td><td>id, type, exchange, routing_key, payload (jsonb), occurred_at, sent_at, attempts, last_error · kısmi indeks: sent_at IS NULL</td><td>Onboarding (başvuruyla aynı transaction)</td><td>OutboxRelay</td></tr>
           <tr><td class="mono">customer.customers</td><td>id, national_id (benzersiz), first_name, last_name, created_at</td><td>Customer</td><td>Customer</td></tr>
           <tr><td class="mono">compliance.kyc-check</td><td><code>kyc.check.v1</code> mesajları: applicationId, nationalId, firstName, lastName, requestedAt</td><td>OutboxRelay (onboarding_app, yalnız yazma yetkisi)</td><td>Compliance (yalnız okuma yetkisi)</td></tr>
+          <tr><td class="mono">onboarding.kyc-result</td><td><code>kyc.completed.v1</code>: applicationId, outcome, checkedAt (kişisel veri yok)</td><td>Compliance (yalnız ygzbank.onboarding'e yazma)</td><td>KycResultConsumer (yalnız bu kuyruğu okuma)</td></tr>
           <tr><td class="mono">__EFMigrationsHistory</td><td>Her veritabanında uygulanmış migration listesi</td><td>Migrator işleri</td><td>Migrator işleri</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="muted" style="font-size:.93rem">KYC sonucu şu an hiçbir yere yazılmıyor, yalnız Compliance'ın logunda. Sonucu Onboarding'e geri bildirmek ve başvuru durumunu güncellemek 1.3'ün konusu.</p>
+    <p class="muted" style="font-size:.93rem">KYC sonucu <code>applications.status</code> sütununda: <code>Submitted</code> → <code>KycPassed</code> / <code>KycRejected</code>.</p>
   </section>
 
-  <footer>Kaynak: YgzBank deposu, Adım 1.2 itibarıyla. Kod değiştikçe bu sayfa da güncellenir; çelişki olursa koddaki yorumlar geçerli.</footer>
+  <footer>Kaynak: YgzBank deposu, Adım 1.3 itibarıyla. Kod değiştikçe bu sayfa da güncellenir; çelişki olursa koddaki yorumlar geçerli.</footer>
 </div>

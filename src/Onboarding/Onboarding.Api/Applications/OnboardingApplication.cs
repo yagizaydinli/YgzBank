@@ -25,9 +25,26 @@ public sealed record OnboardingApplication(
     string Phone,
     // Başvurunun geldiği kanal: "MOBILE" (müşteri uygulaması) ya da "BRANCH" (şube).
     string Channel,
-    // Başvurunun durumu. Şimdilik yalnız "Submitted" (alındı). KYC/AML adımları
-    // geldikçe yeni durumlar eklenecek.
+    // Başvurunun durumu. Olası değerler ApplicationStatuses'ta.
     string Status,
     // Oluşturulma anı. DateTimeOffset saat dilimini de taşır; sunucular farklı
     // bölgelerde olsa bile zaman karışmaz.
     DateTimeOffset CreatedAt);
+
+// -----------------------------------------------------------------------------
+// Başvurunun alabileceği durumlar. (1.3)
+//
+//   Submitted ──KYC geçti──>   KycPassed
+//       └──────KYC geçmedi──> KycRejected
+//
+// Yalnız Submitted'dan çıkış var. KycPassed ya da KycRejected olmuş bir
+// başvuru, aynı KYC sonucu ikinci kez gelse bile değişmez. Bu kural, tekrar
+// gelen mesajlara karşı ilk savunmamız (KycResultConsumer'a bkz.).
+// AML, müşteri kaydı, hesap açma gibi adımlar geldikçe yeni durumlar eklenecek.
+// -----------------------------------------------------------------------------
+public static class ApplicationStatuses
+{
+    public const string Submitted = "Submitted";
+    public const string KycPassed = "KycPassed";
+    public const string KycRejected = "KycRejected";
+}

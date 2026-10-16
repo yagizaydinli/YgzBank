@@ -90,20 +90,8 @@ public sealed class RabbitMqPublisher(IConfiguration configuration)
 
         if (_connection is not { IsOpen: true })
         {
-            // Ayarlar yapılandırmadan (Docker'da ortam değişkenlerinden) gelir.
-            var factory = new ConnectionFactory
-            {
-                HostName = configuration["RabbitMq:Host"] ?? "rabbitmq",
-                VirtualHost = configuration["RabbitMq:VirtualHost"] ?? "ygzbank",
-                UserName = configuration["RabbitMq:User"]
-                    ?? throw new InvalidOperationException("RabbitMq:User yapılandırılmamış."),
-                Password = configuration["RabbitMq:Password"]
-                    ?? throw new InvalidOperationException("RabbitMq:Password yapılandırılmamış."),
-                // Bağlantı yönetim arayüzünde bu adla görünür.
-                ClientProvidedName = "onboarding-publisher",
-                // Bağlantı kurulamazsa bir isteği sonsuza dek bekletme.
-                RequestedConnectionTimeout = TimeSpan.FromSeconds(3),
-            };
+            // Ayarlar tek yerde: RabbitMqConnectionFactory (1.3).
+            var factory = RabbitMqConnectionFactory.Create(configuration, "onboarding-publisher");
             _connection = await factory.CreateConnectionAsync(cancellationToken);
         }
 

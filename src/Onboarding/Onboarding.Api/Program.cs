@@ -57,6 +57,10 @@ builder.Services.AddSingleton<RabbitMqPublisher>();
 // Endpoint artık RabbitMQ'yu hiç çağırmıyor; RabbitMqPublisher'ı yalnız bu görevli kullanıyor.
 builder.Services.AddHostedService<OutboxRelay>();
 
+// KYC sonuç görevlisi (1.3): onboarding.kyc-result kuyruğundan Compliance'ın
+// sonuçlarını alır ve başvurunun durumunu günceller (Submitted -> KycPassed / KycRejected).
+builder.Services.AddHostedService<KycResultConsumer>();
+
 // Sağlık kontrolleri. "ready" etiketli kontrol, veritabanına basit bir sorgu
 // atar. Liveness/readiness ayrımı aşağıda, endpoint'lerde açıklanıyor.
 builder.Services.AddHealthChecks()

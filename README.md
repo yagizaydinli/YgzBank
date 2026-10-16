@@ -2,8 +2,8 @@
 
 ## Mimari (güncel durum)
 
-> **Şu an buradayız:** Aşama 1 · Adım 1.2 tamamlandı. Onboarding, KYC komutunu başvuruyla **aynı transaction'da** giden kutusuna (outbox) yazıyor;
-> arka plandaki görevli (OutboxRelay) her saniye RabbitMQ'ya taşıyor. RabbitMQ kapalıyken de başvuru alınıyor, not kaybolmuyor.
+> **Şu an buradayız:** Aşama 1 · Adım 1.3 tamamlandı. KYC komutu outbox üzerinden Compliance'a gidiyor; Compliance sonucu **ters yönde** geri bildiriyor,
+> Onboarding başvuru durumunu günceliyor (`Submitted` → `KycPassed` / `KycRejected`). Aynı sonuç tekrar gelirse yok sayılıyor.
 > Yeşil = çalışıyor · Gri kesikli = planlandı (henüz kod yok)
 
 ```mermaid
@@ -44,6 +44,7 @@ flowchart LR
   MBFF --> R
   BBFF --> R
   OB -->|"KYC komutu: outbox → görevli (kyc.check)"| RMQ -->|"compliance.kyc-check"| CMP
+  CMP -->|"KYC sonucu (kyc.completed)"| RMQ -->|"onboarding.kyc-result"| OB
   OB -->|olaylar| K
   K --> ACC
   K --> CRM
@@ -84,7 +85,7 @@ flowchart LR
 | Aşama | Konu | Durum |
 |---|---|---|
 | 0 | Temel: 0.1 iskelet ✅ · 0.2 Onboarding servisi ✅ · 0.3 PostgreSQL'e kalıcılık ✅ · 0.4 Customer servisi ve servisler arası HTTP ✅ · 0.5 Dayanıklılık: zaman aşımı, retry, devre kesici ✅ | ✅ Tamamlandı |
-| 1 | Mesajlaşma: 1.1 RabbitMQ ile KYC komutu ✅ · 1.2 Transactional outbox ✅ · 1.3 KYC sonucu, retry ve dead-letter · 1.4 Kafka ile olaylar ve Customer'ın kendi kopyası | 🟡 Sürüyor |
+| 1 | Mesajlaşma: 1.1 RabbitMQ ile KYC komutu ✅ · 1.2 Transactional outbox ✅ · 1.3 KYC sonucunun geri dönmesi, idempotent alıcı ✅ · 1.4 Retry ve dead-letter · 1.5 Kafka ile olaylar ve Customer'ın kendi kopyası | 🟡 Sürüyor |
 | 2 | Redis: idempotency, cache-aside, OTP | ⚪ |
 | 3 | Güvenlik: Keycloak, JWT, roller, kaynak bazlı yetki, secret, PII | ⚪ |
 | 4 | BFF'ler ve rate limiting | ⚪ |

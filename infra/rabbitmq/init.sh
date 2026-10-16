@@ -66,6 +66,22 @@ api PUT "queues/$VHOST/compliance.kyc-check" '{"durable":true,"arguments":{"x-qu
 echo "5) baglama: ygzbank.compliance --kyc.check--> compliance.kyc-check"
 api POST "bindings/$VHOST/e/ygzbank.compliance/q/compliance.kyc-check" '{"routing_key":"kyc.check"}'
 
+# --- Ters yön (1.3): Compliance -> Onboarding, KYC sonucu ---------------------
+#
+#   Compliance --(kyc.completed)--> [exchange: ygzbank.onboarding] --> [kuyruk: onboarding.kyc-result] --> Onboarding
+#
+# Adlandırma kuralı: exchange'ler mesajın GİDECEĞİ servise göre adlandırılır
+# (ygzbank.compliance = Compliance'a gidenler, ygzbank.onboarding = Onboarding'e
+# gidenler). Kuyruklar "<okuyan servis>.<iş>" biçiminde.
+echo "5a) exchange: ygzbank.onboarding (direct)"
+api PUT "exchanges/$VHOST/ygzbank.onboarding" '{"type":"direct","durable":true}'
+
+echo "5b) kuyruk: onboarding.kyc-result (quorum)"
+api PUT "queues/$VHOST/onboarding.kyc-result" '{"durable":true,"arguments":{"x-queue-type":"quorum"}}'
+
+echo "5c) baglama: ygzbank.onboarding --kyc.completed--> onboarding.kyc-result"
+api POST "bindings/$VHOST/e/ygzbank.onboarding/q/onboarding.kyc-result" '{"routing_key":"kyc.completed"}'
+
 # Servis kullanıcıları. PUT her çalıştırmada parolayı .env'deki değere eşitler
 # (parola değiştirmek = .env'i güncelleyip up demek). "tags":"" -> yönetim
 # arayüzüne giriş yetkisi YOK.
@@ -81,12 +97,14 @@ api PUT "users/compliance_app" "{\"password\":\"$COMPLIANCE_MQ_PASSWORD\",\"tags
 #   read:      kuyruktan mesaj okuma
 # "^$" hiçbir şeyle eşleşmez = yetki yok.
 #
-# Onboarding: yalnız ygzbank.compliance exchange'ine mesaj bırakabilir.
-echo "8) yetki: onboarding_app -> yalniz yazma"
-api PUT "permissions/$VHOST/onboarding_app" '{"configure":"^$","write":"^ygzbank\\.compliance$","read":"^$"}'
+# Onboarding: KYC komutunu ygzbank.compliance'a YAZAR,
+# KYC sonucunu onboarding.kyc-result kuyruğundan OKUR (1.3). Başka hiçbir şey.
+echo "8) yetki: onboarding_app -> compliance'a yaz, kyc-result'tan oku"
+api PUT "permissions/$VHOST/onboarding_app" '{"configure":"^$","write":"^ygzbank\\.compliance$","read":"^onboarding\\.kyc-result$"}'
 
-# Compliance: yalnız compliance.kyc-check kuyruğundan okuyabilir.
-echo "9) yetki: compliance_app -> yalniz okuma"
-api PUT "permissions/$VHOST/compliance_app" '{"configure":"^$","write":"^$","read":"^compliance\\.kyc-check$"}'
+# Compliance: KYC komutunu compliance.kyc-check kuyruğundan OKUR,
+# sonucu ygzbank.onboarding'e YAZAR (1.3).
+echo "9) yetki: compliance_app -> kyc-check'ten oku, onboarding'e yaz"
+api PUT "permissions/$VHOST/compliance_app" '{"configure":"^$","write":"^ygzbank\\.onboarding$","read":"^compliance\\.kyc-check$"}'
 
 echo "RabbitMQ hazir."
