@@ -34,7 +34,9 @@ builder.Services.AddProblemDetails();
 // açılıp ilk istekte gizemli bir hata vermesinden iyidir.
 var connectionString = builder.Configuration.GetConnectionString("Onboarding")
     ?? throw new InvalidOperationException(
-        "ConnectionStrings:Onboarding yapılandırılmamış. Ortam değişkeni: ConnectionStrings__Onboarding");
+        $"ConnectionStrings:Onboarding yapılandırılmamış (ortam: {builder.Environment.EnvironmentName}). " +
+        "Docker'da: ConnectionStrings__Onboarding ortam değişkeni (docker-compose.yml). " +
+        "Yerelde: ortam Development olmalı (user secrets yalnız orada okunur) ve scripts/dev-secrets.ps1 çalıştırılmış olmalı.");
 
 // DbContext'i DI'a kaydet. Varsayılan ömrü Scoped: her HTTP isteği kendi
 // DbContext'ini alır, istek bitince atılır. UseNpgsql: PostgreSQL sürücüsü.

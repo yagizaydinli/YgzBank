@@ -22,9 +22,9 @@ public static class RabbitMqConnectionFactory
         HostName = configuration["RabbitMq:Host"] ?? "rabbitmq",
         VirtualHost = configuration["RabbitMq:VirtualHost"] ?? "ygzbank",
         UserName = configuration["RabbitMq:User"]
-            ?? throw new InvalidOperationException("RabbitMq:User yapılandırılmamış."),
+            ?? throw MissingSetting(configuration, "RabbitMq:User"),
         Password = configuration["RabbitMq:Password"]
-            ?? throw new InvalidOperationException("RabbitMq:Password yapılandırılmamış."),
+            ?? throw MissingSetting(configuration, "RabbitMq:Password"),
         ClientProvidedName = clientName,
         // Bağlantı kurulamazsa sonsuza dek bekleme.
         RequestedConnectionTimeout = TimeSpan.FromSeconds(3),
@@ -33,4 +33,11 @@ public static class RabbitMqConnectionFactory
         AutomaticRecoveryEnabled = true,
         NetworkRecoveryInterval = TimeSpan.FromSeconds(5),
     };
+
+    // Eksik ayar hatası: hangi ortamda çalışıldığını ve ayarın nereden gelmesi
+    // gerektiğini de söyler (VS Code ile debug sırasında eklendi).
+    private static InvalidOperationException MissingSetting(IConfiguration configuration, string key) => new(
+        $"{key} yapılandırılmamış (ortam: {configuration["ASPNETCORE_ENVIRONMENT"] ?? configuration["DOTNET_ENVIRONMENT"] ?? "Production"}). " +
+        "Docker'da: .env ve docker-compose.yml. " +
+        "Yerelde: ortam Development olmalı (user secrets yalnız orada okunur) ve scripts/dev-secrets.ps1 çalıştırılmış olmalı.");
 }

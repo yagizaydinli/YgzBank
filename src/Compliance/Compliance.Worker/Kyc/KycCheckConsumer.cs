@@ -29,6 +29,7 @@ namespace YgzBank.Compliance.Worker.Kyc;
 // -----------------------------------------------------------------------------
 public sealed class KycCheckConsumer(
     IConfiguration configuration,
+    IHostEnvironment environment,
     KycVerifier verifier,
     ILogger<KycCheckConsumer> logger) : BackgroundService
 {
@@ -39,9 +40,9 @@ public sealed class KycCheckConsumer(
             HostName = configuration["RabbitMq:Host"] ?? "rabbitmq",
             VirtualHost = configuration["RabbitMq:VirtualHost"] ?? "ygzbank",
             UserName = configuration["RabbitMq:User"]
-                ?? throw new InvalidOperationException("RabbitMq:User yapılandırılmamış."),
+                ?? throw MissingSetting("RabbitMq:User"),
             Password = configuration["RabbitMq:Password"]
-                ?? throw new InvalidOperationException("RabbitMq:Password yapılandırılmamış."),
+                ?? throw MissingSetting("RabbitMq:Password"),
             // Yönetim arayüzünde hangi işçinin hangi bağlantı olduğu görünsün.
             // Birden çok kopya çalışınca (ölçekleme) container adları farklı olur.
             ClientProvidedName = $"compliance-worker-{Environment.MachineName}",
@@ -208,6 +209,15 @@ public sealed class KycCheckConsumer(
             body: JsonSerializer.SerializeToUtf8Bytes(result, JsonSerializerOptions.Web),
             cancellationToken: stoppingToken);
     }
+
+    // Eksik ayar hatası. Mesaj, sorunu bulmayı kolaylaştırmak için hangi
+    // ortamda çalışıldığını ve ayarın nereden gelmesi gerektiğini de söylüyor.
+    // (VS Code ile debug sırasında eklendi: "yapılandırılmamış" tek başına,
+    // sorunun eksik parola mı yoksa yanlış ortam mı olduğunu söylemiyordu.)
+    private InvalidOperationException MissingSetting(string key) => new(
+        $"{key} yapılandırılmamış (ortam: {environment.EnvironmentName}). " +
+        "Docker'da: .env ve docker-compose.yml. " +
+        "Yerelde: ortam Development olmalı (user secrets yalnız orada okunur) ve scripts/dev-secrets.ps1 çalıştırılmış olmalı.");
 
     // RabbitMQ'ya bağlanana kadar 3 saniyede bir dene.
     private async Task<IConnection> ConnectWithRetryAsync(ConnectionFactory factory, CancellationToken stoppingToken)

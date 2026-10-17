@@ -18,7 +18,9 @@ builder.Services.AddProblemDetails();
 // Kendi veritabanımız.
 var connectionString = builder.Configuration.GetConnectionString("Customer")
     ?? throw new InvalidOperationException(
-        "ConnectionStrings:Customer yapılandırılmamış. Ortam değişkeni: ConnectionStrings__Customer");
+        $"ConnectionStrings:Customer yapılandırılmamış (ortam: {builder.Environment.EnvironmentName}). " +
+        "Docker'da: ConnectionStrings__Customer (docker-compose.yml). " +
+        "Yerelde: ortam Development olmalı (user secrets yalnız orada okunur) ve scripts/dev-secrets.ps1 çalıştırılmış olmalı.");
 
 builder.Services.AddDbContext<CustomerDbContext>(options => options.UseNpgsql(connectionString));
 builder.Services.AddScoped<ICustomerStore, EfCustomerStore>();
@@ -29,7 +31,8 @@ builder.Services.AddScoped<ICustomerStore, EfCustomerStore>();
 // yapılandırmadan değişir.
 var onboardingBaseUrl = builder.Configuration["Services:Onboarding:BaseUrl"]
     ?? throw new InvalidOperationException(
-        "Services:Onboarding:BaseUrl yapılandırılmamış. Ortam değişkeni: Services__Onboarding__BaseUrl");
+        $"Services:Onboarding:BaseUrl yapılandırılmamış (ortam: {builder.Environment.EnvironmentName}). " +
+        "Docker'da: Services__Onboarding__BaseUrl (docker-compose.yml). Yerelde: .vscode/launch.json içindeki env.");
 
 // Typed HttpClient kaydı: OnboardingClient isteyen herkese, taban adresi
 // ayarlanmış ve IHttpClientFactory'nin yönettiği bir HttpClient verilir.
