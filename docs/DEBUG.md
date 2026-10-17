@@ -89,9 +89,11 @@ Sol paneldeki **Variables** bölümünde o anki değişkenleri, **Call Stack**'t
 | Hata sayfası | Ayrıntısız 500 | Ayrıntılı (stack trace). **Yalnız yerelde** |
 | Parolalar | `.env` → ortam değişkenleri | user secrets |
 | Adresler | Servis adları (`postgres`, `rabbitmq`, `onboarding:8080`) | `localhost` |
-| Ayarların kaynağı | `docker-compose.yml` | `Properties/launchSettings.json` + user secrets |
+| Ayarların kaynağı | `docker-compose.yml` | VS Code: `.vscode/launch.json` (`env`) + user secrets · `dotnet run`: `Properties/launchSettings.json` + user secrets |
 
-`launchSettings.json` dosyalarına **yorum yazılamıyor**: `dotnet run` yorum satırı görünce profili hiç uygulamıyor (denemede yakalandı). Açıklamalar bu yüzden burada.
+İki yerde aynı ayarlar var, ikisi de güncel tutulmalı:
+- **`.vscode/launch.json`**: F5 bunu kullanır. İlk sürümde buradan `launchSettings.json`'daki profile bağlanıyorduk; VS Code'un C# debugger'ı profili uygulamadı, servis `Production` ortamında açıldı ve user secrets okunmadı (`ConnectionStrings:Onboarding yapılandırılmamış` hatası). Artık ayarlar doğrudan `env` içinde.
+- **`Properties/launchSettings.json`**: terminalden `dotnet run` bunu kullanır. Bu dosyaya **yorum yazılamıyor**: `dotnet run` yorum satırı görünce profili hiç uygulamıyor. Açıklamalar bu yüzden burada.
 
 ## SQL'i görmek
 
@@ -108,7 +110,7 @@ Loglarda parametre değerleri `?` olarak görünür. EF Core, TCKN gibi değerle
 | Belirti | Neden | Çözüm |
 |---|---|---|
 | `address already in use` / port 5101 dolu | Container hâlâ çalışıyor | `docker compose stop onboarding` |
-| `ConnectionStrings:Onboarding yapılandırılmamış` | User secrets boş | `scripts\dev-secrets.ps1` |
+| `ConnectionStrings:Onboarding yapılandırılmamış` | User secrets boş, ya da servis `Development` dışında açıldı (user secrets yalnız Development'ta okunur) | `scripts\dev-secrets.ps1`; Debug Console'da `Hosting environment: Development` yazdığını kontrol et. Yazmıyorsa `.vscode/launch.json`'daki `env` bölümüne bak |
 | `password authentication failed` | `.env` değişti, secrets eski | `scripts\dev-secrets.ps1` |
 | `BrokerUnreachableException` | RabbitMQ kapalı ya da 5672 açık değil | `docker compose up -d rabbitmq` |
 | Breakpoint içi boş daire, durmuyor | Eski derleme ya da yanlış klasör | VS Code'da `YgzBank` klasörünü açtığından emin ol, F5'i tekrar dene |

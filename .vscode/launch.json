@@ -4,6 +4,12 @@
   // ÖNCE o servisin container'ını durdur, yoksa port çakışır:
   //   docker compose stop onboarding   (customer / compliance)
   // Parolalar user secrets'ta olmalı: scripts/dev-secrets.ps1
+  //
+  // Ortam değişkenleri BURADA, "env" içinde açıkça yazılı. İlk sürümde
+  // launchSettings.json'daki profile bağlanıyorduk ("launchSettingsProfile");
+  // VS Code'un C# debugger'ı profili uygulamadı, servis Production ortamında
+  // açıldı ve user secrets okunmadı. Ayarlar artık bu dosyada; launchSettings.json
+  // yalnız "dotnet run" için. İkisini birlikte güncel tut.
   "version": "0.2.0",
   "configurations": [
     {
@@ -17,8 +23,16 @@
       "program": "${workspaceFolder}/src/Onboarding/Onboarding.Api/bin/Debug/net10.0/Onboarding.Api.dll",
       // Çalışma klasörü: appsettings.json burada aranır.
       "cwd": "${workspaceFolder}/src/Onboarding/Onboarding.Api",
-      // Ortam değişkenleri ve adres launchSettings.json'daki bu profilden gelir.
-      "launchSettingsProfile": "Onboarding.Api",
+      "env": {
+        // Development: user secrets okunur, hata sayfası ayrıntılı (yalnız yerelde).
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        // Dinlenecek adres: container ile aynı, .http dosyaları değişmeden çalışır.
+        "ASPNETCORE_URLS": "http://localhost:5101",
+        // Parola İÇERMEYEN RabbitMQ ayarları. Parola user secrets'ta.
+        "RabbitMq__Host": "localhost",
+        "RabbitMq__VirtualHost": "ygzbank",
+        "RabbitMq__User": "onboarding_app"
+      },
       // Loglar VS Code'un "Debug Console" paneline düşer.
       "console": "internalConsole",
       // Yalnız kendi kodumuzda dur; .NET'in iç kodlarına girme.
@@ -31,7 +45,12 @@
       "preLaunchTask": "build: customer",
       "program": "${workspaceFolder}/src/Customer/Customer.Api/bin/Debug/net10.0/Customer.Api.dll",
       "cwd": "${workspaceFolder}/src/Customer/Customer.Api",
-      "launchSettingsProfile": "Customer.Api",
+      "env": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ASPNETCORE_URLS": "http://localhost:5102",
+        // Onboarding'e bilgisayarın üzerinden ulaşılır (Docker'da ya da VS Code'da).
+        "Services__Onboarding__BaseUrl": "http://localhost:5101"
+      },
       "console": "internalConsole",
       "justMyCode": true
     },
@@ -42,7 +61,13 @@
       "preLaunchTask": "build: compliance",
       "program": "${workspaceFolder}/src/Compliance/Compliance.Worker/bin/Debug/net10.0/Compliance.Worker.dll",
       "cwd": "${workspaceFolder}/src/Compliance/Compliance.Worker",
-      "launchSettingsProfile": "Compliance.Worker",
+      "env": {
+        // Worker'larda ortam adı DOTNET_ENVIRONMENT ile verilir.
+        "DOTNET_ENVIRONMENT": "Development",
+        "RabbitMq__Host": "localhost",
+        "RabbitMq__VirtualHost": "ygzbank",
+        "RabbitMq__User": "compliance_app"
+      },
       "console": "internalConsole",
       "justMyCode": true
     }
