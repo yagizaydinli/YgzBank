@@ -1,0 +1,31 @@
+{
+  // F5'ten önce çalışan derleme görevleri (launch.json'daki preLaunchTask).
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build: onboarding",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["build", "${workspaceFolder}/src/Onboarding/Onboarding.Api/Onboarding.Api.csproj", "-c", "Debug"],
+      // Derleme hatalarını "Problems" paneline taşır.
+      "problemMatcher": "$msCompile",
+      "group": "build"
+    },
+    {
+      "label": "build: customer",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["build", "${workspaceFolder}/src/Customer/Customer.Api/Customer.Api.csproj", "-c", "Debug"],
+      "problemMatcher": "$msCompile",
+      "group": "build"
+    },
+    {
+      "label": "build: compliance",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["build", "${workspaceFolder}/src/Compliance/Compliance.Worker/Compliance.Worker.csproj", "-c", "Debug"],
+      "problemMatcher": "$msCompile",
+      "group": "build"
+    }
+  ]
+}

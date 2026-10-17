@@ -1,4 +1,4 @@
-<!--
+﻿<!--
   Compliance (uyum: KYC / AML) servisinin proje dosyası. (1.1)
   "Microsoft.NET.Sdk.Worker": web sunucusu OLMAYAN, arka planda sürekli
   çalışan bir uygulama. HTTP isteği almıyor; kuyruktan mesaj okuyor.
@@ -12,6 +12,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>YgzBank.Compliance.Worker</RootNamespace>
+    <!-- User secrets (yerel debug parolaları; açıklaması Onboarding.Api.csproj'da). -->
+    <UserSecretsId>db507ab3-c22a-4599-95ef-50f6ec3ade6d</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

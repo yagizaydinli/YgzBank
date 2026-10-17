@@ -17,6 +17,10 @@ build/
 .vs/
 .idea/
 .vscode/*
+# Paylaşılan VS Code ayarları depoya girer: önerilen eklentiler, debug
+# yapılandırması ve derleme görevleri. Kişisel ayarlar (settings.json) girmez.
 !.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
 Thumbs.db
 .DS_Store

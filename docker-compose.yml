@@ -96,11 +96,14 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_ADMIN_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_ADMIN_PASSWORD:?RABBITMQ_ADMIN_PASSWORD .env dosyasinda tanimli olmali}
 
-    # Yalnız yönetim arayüzü dışarı açık (tarayıcıdan bakmak için).
-    # Mesaj portu (5672) bilgisayara AÇILMIYOR: yalnız compose ağındaki
-    # servisler kullanıyor. Gereğinden fazlasını açma.
+    # 15672: yönetim arayüzü (tarayıcıdan bakmak için).
+    # 5672: mesaj portu (AMQP). 1.1'de kapalıydı; yalnız compose ağındaki
+    # servisler kullanıyordu. VS Code'da debug için açıldı: IDE'de çalışan bir
+    # servis RabbitMQ'ya bilgisayarın üzerinden (localhost:5672) bağlanıyor.
+    # İkisi de yalnız 127.0.0.1'e açık; ağdaki başka cihaz bağlanamaz.
     ports:
       - "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"
+      - "127.0.0.1:${RABBITMQ_AMQP_PORT:-5672}:5672"
 
     # Kuyruklar ve içlerindeki kalıcı mesajlar burada saklanır.
     volumes:

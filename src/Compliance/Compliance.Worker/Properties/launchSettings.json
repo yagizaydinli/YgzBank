@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "Compliance.Worker": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "DOTNET_ENVIRONMENT": "Development",
+        "RabbitMq__Host": "localhost",
+        "RabbitMq__VirtualHost": "ygzbank",
+        "RabbitMq__User": "compliance_app"
+      }
+    }
+  }
+}

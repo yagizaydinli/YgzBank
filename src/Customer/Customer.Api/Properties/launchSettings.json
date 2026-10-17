@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json.schemastore.org/launchsettings.json",
+  "profiles": {
+    "Customer.Api": {
+      "commandName": "Project",
+      "applicationUrl": "http://localhost:5102",
+      "launchBrowser": false,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "Services__Onboarding__BaseUrl": "http://localhost:5101"
+      }
+    }
+  }
+}

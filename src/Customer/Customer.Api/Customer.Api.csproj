@@ -1,4 +1,4 @@
-<!--
+﻿<!--
   Customer (müşteri / CRM) servisinin proje dosyası.
   Ayarlar Onboarding.Api.csproj ile aynı; açıklamaları orada.
   Bilinçli olarak Onboarding projesine REFERANS VERMİYOR: iki servis yalnız
@@ -12,6 +12,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RootNamespace>YgzBank.Customer.Api</RootNamespace>
+    <!-- User secrets (yerel debug parolaları; açıklaması Onboarding.Api.csproj'da). -->
+    <UserSecretsId>2d2d7d35-25da-4cba-b4b8-33ad41ac1729</UserSecretsId>
   </PropertyGroup>
 
   <!-- Paketler ve sürümleri Onboarding ile aynı (gerekçeler orada). -->

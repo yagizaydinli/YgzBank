@@ -1,4 +1,4 @@
-<!--
+﻿<!--
   Onboarding servisinin proje dosyası.
   "Microsoft.NET.Sdk.Web" SDK'sı, ASP.NET Core ile web uygulaması yazmak için
   gereken her şeyi (Kestrel web sunucusu, routing, DI, logging) projeye ekler.
@@ -24,6 +24,11 @@
 
     <!-- Kök namespace. Dosyalardaki namespace'ler bununla başlar. -->
     <RootNamespace>YgzBank.Onboarding.Api</RootNamespace>
+
+    <!-- User secrets: VS Code ile yerelde debug ederken parolalar bu kimlikle
+         bilgisayarındaki ayrı bir klasörde (%APPDATA%\Microsoft\UserSecrets)
+         durur; depoya ve image'a girmez. Doldurmak için: scripts/dev-secrets.ps1 -->
+    <UserSecretsId>0414a2ec-3d20-4f63-b55b-5a596a34995d</UserSecretsId>
   </PropertyGroup>
 
   <!--

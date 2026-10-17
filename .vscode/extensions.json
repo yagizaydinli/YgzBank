@@ -1,0 +1,9 @@
+{
+  // VS Code bu klasörü açınca bu eklentileri önerir.
+  "recommendations": [
+    // C# Dev Kit: C# dil desteği ve .NET debugger (F5).
+    "ms-dotnettools.csdevkit",
+    // REST Client: .http dosyalarındaki isteklerin üstünde "Send Request".
+    "humao.rest-client"
+  ]
+}

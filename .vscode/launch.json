@@ -1,0 +1,59 @@
+{
+  // VS Code'un "Run and Debug" (Ctrl+Shift+D) panelindeki seçenekler.
+  // Her biri bir servisi Docker DIŞINDA, debugger bağlı olarak başlatır.
+  // ÖNCE o servisin container'ını durdur, yoksa port çakışır:
+  //   docker compose stop onboarding   (customer / compliance)
+  // Parolalar user secrets'ta olmalı: scripts/dev-secrets.ps1
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Onboarding (debug)",
+      // coreclr: .NET debugger'ı (C# Dev Kit ile gelir).
+      "type": "coreclr",
+      "request": "launch",
+      // Başlatmadan önce derle.
+      "preLaunchTask": "build: onboarding",
+      // Çalıştırılacak derlenmiş dosya.
+      "program": "${workspaceFolder}/src/Onboarding/Onboarding.Api/bin/Debug/net10.0/Onboarding.Api.dll",
+      // Çalışma klasörü: appsettings.json burada aranır.
+      "cwd": "${workspaceFolder}/src/Onboarding/Onboarding.Api",
+      // Ortam değişkenleri ve adres launchSettings.json'daki bu profilden gelir.
+      "launchSettingsProfile": "Onboarding.Api",
+      // Loglar VS Code'un "Debug Console" paneline düşer.
+      "console": "internalConsole",
+      // Yalnız kendi kodumuzda dur; .NET'in iç kodlarına girme.
+      "justMyCode": true
+    },
+    {
+      "name": "Customer (debug)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build: customer",
+      "program": "${workspaceFolder}/src/Customer/Customer.Api/bin/Debug/net10.0/Customer.Api.dll",
+      "cwd": "${workspaceFolder}/src/Customer/Customer.Api",
+      "launchSettingsProfile": "Customer.Api",
+      "console": "internalConsole",
+      "justMyCode": true
+    },
+    {
+      "name": "Compliance (debug)",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build: compliance",
+      "program": "${workspaceFolder}/src/Compliance/Compliance.Worker/bin/Debug/net10.0/Compliance.Worker.dll",
+      "cwd": "${workspaceFolder}/src/Compliance/Compliance.Worker",
+      "launchSettingsProfile": "Compliance.Worker",
+      "console": "internalConsole",
+      "justMyCode": true
+    }
+  ],
+  "compounds": [
+    {
+      // Bir başvurunun yolculuğunu baştan sona izlemek için: Onboarding ve
+      // Compliance birlikte debug'da. İkisinin de container'ını durdur.
+      "name": "Başvuru + KYC (Onboarding + Compliance)",
+      "configurations": ["Onboarding (debug)", "Compliance (debug)"],
+      "stopAll": true
+    }
+  ]
+}

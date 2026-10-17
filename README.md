@@ -95,6 +95,8 @@ flowchart LR
 
 Güvenli kodlama ayrı bir aşama değil; her adımın içinde. Ayrıntılı anlatım: [docs/OGRENME_REHBERI.md](docs/OGRENME_REHBERI.md)
 
+Kodu çalışırken adım adım izlemek (VS Code, breakpoint): [docs/DEBUG.md](docs/DEBUG.md)
+
 Hangi sınıfın hangi metodu ne yapıyor, istek hangi sırayla akıyor: [Kod Haritası](https://claude.ai/artifact/SCeNb37s2BhPYjJ3LD6CWY) (kaynağı: [docs/kod-haritasi.html](docs/kod-haritasi.html))
 
 ## Çalıştırma
@@ -119,7 +121,7 @@ docker compose down
 | Onboarding | http://127.0.0.1:5101 | `GET /health/live`, `GET /health/ready`, `POST /api/v1/applications`, `GET /api/v1/applications/{id}`, `POST /api/v1/applications/search`. Örnekler: [Onboarding.http](src/Onboarding/Onboarding.Api/Onboarding.http) |
 | Customer | http://127.0.0.1:5102 | `GET /health/live`, `GET /health/ready`, `POST /api/v1/customers`, `GET /api/v1/customers/{id}`, `GET /api/v1/customers/{id}/overview`. Örnekler: [Customer.http](src/Customer/Customer.Api/Customer.http) |
 | Compliance | (port yok) | Arka plan işçisi; `compliance.kyc-check` kuyruğunu dinler. Ölçeklemek: `docker compose up -d --scale compliance=2` |
-| RabbitMQ yönetim arayüzü | http://127.0.0.1:15672 | `RABBITMQ_ADMIN_USER` / `RABBITMQ_ADMIN_PASSWORD` (`.env`). Mesaj portu (5672) dışarı açık değil |
+| RabbitMQ yönetim arayüzü | http://127.0.0.1:15672 | `RABBITMQ_ADMIN_USER` / `RABBITMQ_ADMIN_PASSWORD` (`.env`). Mesaj portu 127.0.0.1:5672 (yalnız VS Code ile debug için) |
 | PostgreSQL | 127.0.0.1:5432 | Yönetici ve servis parolaları `.env` içinde |
 
 `docker compose up` her seferinde şu sırayla çalışır:
