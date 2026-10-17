@@ -217,7 +217,16 @@ public sealed class KycCheckConsumer(
     private InvalidOperationException MissingSetting(string key) => new(
         $"{key} yapılandırılmamış (ortam: {environment.EnvironmentName}). " +
         "Docker'da: .env ve docker-compose.yml. " +
-        "Yerelde: ortam Development olmalı (user secrets yalnız orada okunur) ve scripts/dev-secrets.ps1 çalıştırılmış olmalı.");
+        "Yerelde: ortam Development olmalı (user secrets yalnız orada okunur) ve scripts/dev-secrets.ps1 çalıştırılmış olmalı. " +
+        // Teşhis: hangi ayar kaynakları yüklü? (Yalnız kaynak adları; değer yok.)
+        $"Yüklü ayar kaynakları: {DescribeProviders(configuration)}");
+
+    // Ayar kaynaklarının adlarını listeler, ör. "JsonConfigurationProvider for
+    // 'secrets.json' (Optional)". Değerleri DEĞİL, yalnız kaynakları gösterir.
+    private static string DescribeProviders(IConfiguration configuration) =>
+        configuration is IConfigurationRoot root
+            ? string.Join(" | ", root.Providers.Select(p => p.ToString()))
+            : "(bilinmiyor)";
 
     // RabbitMQ'ya bağlanana kadar 3 saniyede bir dene.
     private async Task<IConnection> ConnectWithRetryAsync(ConnectionFactory factory, CancellationToken stoppingToken)

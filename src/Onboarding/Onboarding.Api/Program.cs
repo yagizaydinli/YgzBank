@@ -22,6 +22,17 @@ using YgzBank.Onboarding.Api.Persistence;
 // değişkenleri, komut satırı argümanları), logging'i ve DI kapsayıcısını hazırlar.
 var builder = WebApplication.CreateBuilder(args);
 
+// User secrets'ı AÇIKÇA yükle (yalnız Development; VS Code ile yerel debug).
+// .NET normalde bunu Development'ta kendiliğinden yapar, ama VS Code ile debug
+// ederken Compliance'ta yüklenmediği görüldü (docs/DEBUG.md). Otomatik
+// davranışa güvenmiyoruz. Sona eklendiği için aynı anahtar ortam
+// değişkeninde de varsa secrets kazanır; ikisinde ortak anahtar yok.
+// Production'da (Docker) çalışmaz; parolalar ortam değişkeninden gelir.
+if (builder.Environment.IsDevelopment())
+{
+    builder.Configuration.AddUserSecrets<Program>(optional: true);
+}
+
 // Problem Details (RFC 9457): hata cevaplarını standart bir JSON biçiminde
 // üretir ({ "type", "title", "status", "detail", "traceId" ... }). İstemci her
 // hatada aynı biçimi görür; stack trace gibi iç bilgiler dışarı sızmaz.

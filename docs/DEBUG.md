@@ -111,6 +111,7 @@ Loglarda parametre değerleri `?` olarak görünür. EF Core, TCKN gibi değerle
 |---|---|---|
 | `address already in use` / port 5101 dolu | Container hâlâ çalışıyor | `docker compose stop onboarding` |
 | `ConnectionStrings:Onboarding yapılandırılmamış` | User secrets boş, ya da servis `Development` dışında açıldı (user secrets yalnız Development'ta okunur) | `scripts\dev-secrets.ps1`; Debug Console'da `Hosting environment: Development` yazdığını kontrol et. Yazmıyorsa `.vscode/launch.json`'daki `env` bölümüne bak |
+| `RabbitMq:Password yapılandırılmamış (ortam: Development)` | VS Code'un başlattığı süreçte user secrets kendiliğinden yüklenmedi (terminalden aynı DLL çalışıyordu) | Servisler artık `Program.cs`'te Development'ta user secrets'ı **açıkça** yüklüyor. Hâlâ görürsen mesajın sonundaki "Yüklü ayar kaynakları" listesinde `secrets.json` var mı bak |
 | `password authentication failed` | `.env` değişti, secrets eski | `scripts\dev-secrets.ps1` |
 | `BrokerUnreachableException` | RabbitMQ kapalı ya da 5672 açık değil | `docker compose up -d rabbitmq` |
 | Breakpoint içi boş daire, durmuyor | Eski derleme ya da yanlış klasör | VS Code'da `YgzBank` klasörünü açtığından emin ol, F5'i tekrar dene |

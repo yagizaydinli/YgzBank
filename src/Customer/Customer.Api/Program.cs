@@ -13,6 +13,12 @@ using YgzBank.Customer.Api.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// User secrets'ı açıkça yükle (yalnız Development). Gerekçe Onboarding'in Program.cs'inde.
+if (builder.Environment.IsDevelopment())
+{
+    builder.Configuration.AddUserSecrets<Program>(optional: true);
+}
+
 builder.Services.AddProblemDetails();
 
 // Kendi veritabanımız.
