@@ -1,0 +1,31 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dotnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet restore YgzBank.slnx
+      - run: dotnet build YgzBank.slnx --no-restore -c Release -warnaserror
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the example environment file
+        run: cp .env.example .env
+      - name: Validate compose file
+        run: docker compose config --quiet
+      - name: Build service images
+        run: docker compose build
